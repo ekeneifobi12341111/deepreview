@@ -29,12 +29,11 @@ jobs:
         run: python3 skills/deepreview/scripts/validate_report.py --dir reports
 
       - name: Run Python script unit tests
-        run: python3 -m unittest discover -s tests -p "test_*.py" -v
+        run: |
+          python3 -m compileall -q skills/deepreview/scripts
+          python3 -m unittest discover -s tests -p "test_*.py" -v
 
       - name: Syntax check & run Dashboard unit tests
         run: |
-          node --check dashboard/core.js
-          node --check dashboard/github.js
-          node --check dashboard/demo.js
-          node --check dashboard/app.js
+          find dashboard -name '*.js' -print0 | sort -z | xargs -0 -n1 node --check
           node --test tests/test_dashboard.mjs

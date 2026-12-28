@@ -103,6 +103,13 @@ class TestFetchPrData(unittest.TestCase):
         self.assertIn("src/auth/jwt.py", truncated)
         self.assertIn("package-lock.json", omitted)
 
+    def test_default_repo_config_resolution_from_pr_data_subpackage(self):
+        cfg = fetcher.load_repo_config(None)
+        self.assertIn("repositories", cfg)
+        self.assertIn("example/demo-repo", cfg["repositories"])
+        self.assertIn("vllm-project/vllm", cfg["repositories"])
+
+
 
 class TestValidateAndPublish(unittest.TestCase):
     def test_sample_report_passes_strict_validation(self):

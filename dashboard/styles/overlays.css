@@ -1,0 +1,65 @@
+/* ── Toast & 3s Undo Bar ── */
+.toast-stack {
+  position: fixed;
+  right: 18px;
+  bottom: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  z-index: 200;
+  max-width: 420px;
+}
+
+.toast {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-md);
+  font-size: 12.5px;
+}
+
+.toast.toast-error { border-left-color: var(--bad); }
+.toast.toast-warn { border-left-color: var(--warn); }
+.toast.toast-pending { border-left-color: var(--running); }
+
+.muted { color: var(--muted); }
+.small { font-size: 12px; }
+.error-banner {
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bad-soft);
+  border: 1px solid var(--bad);
+  color: var(--bad);
+  font-size: 12.5px;
+  margin-bottom: 12px;
+}
+
+/* ── Responsive Layout ── */
+@media (max-width: 860px) {
+  .workspace {
+    flex-direction: column;
+  }
+  .board-pane {
+    width: 100% !important;
+    max-height: 46vh;
+    border-right: none;
+    border-bottom: 1px solid var(--line);
+  }
+  .split-divider {
+    display: none;
+  }
+  .detail-pane {
+    min-width: 0;
+    padding: 14px 16px 28px;
+  }
+  .signin-features,
+  .shortcut-grid {
+    grid-template-columns: 1fr;
+  }
+}

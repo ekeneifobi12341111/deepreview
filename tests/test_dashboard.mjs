@@ -179,3 +179,22 @@ test("isValidRepoName and mergeRepoOptions deduplicate and preserve priority ord
   assert.equal(merged[0].isPrivate, true);
   assert.equal(merged[0].description, "Demo desc");
 });
+
+test("modular dashboard styles.css @import targets exist and demo bundle loads reports cleanly", async () => {
+  const dashboardDir = path.resolve(__dirname, "../dashboard");
+  const stylesEntry = fs.readFileSync(path.join(dashboardDir, "styles.css"), "utf-8");
+  const imports = [...stylesEntry.matchAll(/@import\s+url\(["']([^"']+)["']\);/g)].map((m) => m[1]);
+  assert.ok(imports.length >= 5, "styles.css should import modular stylesheets");
+  for (const rel of imports) {
+    const full = path.resolve(dashboardDir, rel);
+    assert.ok(fs.existsSync(full), `Missing imported stylesheet: ${rel}`);
+    assert.ok(fs.readFileSync(full, "utf-8").trim().length > 0, `Empty stylesheet: ${rel}`);
+  }
+
+  const { createDemoBundle } = await import("../dashboard/demo.js");
+  const bundle = createDemoBundle();
+  assert.equal(bundle.pins.length, 6);
+  assert.equal(bundle.demoReports.size, 4);
+  assert.equal(bundle.demoReports.get("example/demo-repo#101").parsed.verdict, "needs-work");
+});
+
