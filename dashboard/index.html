@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="DeepReview — 纯静态 AI-Native GitHub PR Review 看板，支持 Buildkite/Actions Flaky CI 归因、一键维护操作、AI Review 报告解析与 head_sha 过期检测。">
+  <title>DeepReview · AI-Native PR Review 看板</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230c855e'/%3E%3Ctext x='16' y='21' text-anchor='middle' font-family='monospace' font-weight='700' font-size='14' fill='%23ffffff'%3EDR%3C/text%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <script>
+    (function () {
+      var VALID = [
+        "light", "light-high-contrast", "light-colorblind", "light-tritanopia",
+        "dark", "dark-dimmed", "dark-high-contrast", "dark-colorblind", "dark-tritanopia"
+      ];
+      try {
+        var pref = localStorage.getItem("deepreview.theme") || "system";
+        var resolved = pref === "system"
+          ? (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light")
+          : (VALID.indexOf(pref) >= 0 ? pref : "light");
+        document.documentElement.dataset.theme = resolved;
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div id="app" class="app-root">
+    <div class="boot-state">正在初始化 DeepReview 看板…</div>
+  </div>
+  <noscript>
+    <div class="noscript-banner">DeepReview 看板需要启用 JavaScript 才能调用 GitHub API 与渲染交互界面。</div>
+  </noscript>
+  <script>
+    if (window.location.protocol === "file:") {
+      document.getElementById("app").innerHTML =
+        '<div class="file-protocol-warning">' +
+        '<h1>请通过本地 HTTP 服务或 GitHub Pages 打开 DeepReview</h1>' +
+        '<p>现代浏览器禁止 <code>file://</code> 协议加载 ES Modules。请在仓库根目录运行：</p>' +
+        '<pre>python3 -m http.server 8080 -d dashboard</pre>' +
+        '<p>然后访问 <code>http://localhost:8080</code>，或推送到 GitHub 开启 GitHub Pages。</p>' +
+        '</div>';
+    }
+  </script>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

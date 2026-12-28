@@ -1,0 +1,105 @@
+name: Run DeepReview AI Review
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_repo:
+        description: "Target GitHub repository (owner/repo)"
+        required: true
+        type: string
+      pr_number:
+        description: "Pull request number"
+        required: true
+        type: string
+      provider:
+        description: "LLM provider"
+        required: false
+        default: "anthropic"
+        type: choice
+        options:
+          - anthropic
+          - openai
+          - gemini
+      model:
+        description: "Optional model override (leave blank for provider default)"
+        required: false
+        default: ""
+        type: string
+      compare_base:
+        description: "Scan recent base-branch commits for Buildkite/CI flaky comparison"
+        required: false
+        default: true
+        type: boolean
+  repository_dispatch:
+    types: [deepreview-pr]
+
+permissions:
+  contents: write
+
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    env:
+      TARGET_REPO: ${{ github.event.inputs.target_repo || github.event.client_payload.target_repo }}
+      PR_NUMBER: ${{ github.event.inputs.pr_number || github.event.client_payload.pr_number }}
+      LLM_PROVIDER: ${{ github.event.inputs.provider || github.event.client_payload.provider || 'anthropic' }}
+      LLM_MODEL: ${{ github.event.inputs.model || github.event.client_payload.model || '' }}
+      COMPARE_BASE: ${{ github.event.inputs.compare_base || github.event.client_payload.compare_base || 'true' }}
+      TARGET_GH_TOKEN: ${{ secrets.DEEPREVIEW_GH_TOKEN || github.token }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+      LLM_BASE_URL: ${{ vars.LLM_BASE_URL }}
+    steps:
+      - name: Checkout DeepReview repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Validate inputs
+        run: |
+          if [ -z "$TARGET_REPO" ] || [ -z "$PR_NUMBER" ]; then
+            echo "Both target_repo and pr_number are required." >&2
+            exit 1
+          fi
+          echo "Reviewing ${TARGET_REPO}#${PR_NUMBER} using provider=${LLM_PROVIDER}"
+
+      - name: Fetch PR diff, discussions, and CI baseline
+        run: |
+          COMPARE_FLAG=""
+          if [ "$COMPARE_BASE" = "true" ]; then
+            COMPARE_FLAG="--compare-base"
+          fi
+          python3 skills/deepreview/scripts/fetch_pr_data.py "${TARGET_REPO}#${PR_NUMBER}" \
+            --token "$TARGET_GH_TOKEN" \
+            --include-ci \
+            $COMPARE_FLAG \
+            --config config/repo-profiles.json \
+            --force-rest \
+            --output /tmp/pr_bundle.json
+
+      - name: Generate and validate AI Review report
+        run: |
+          MODEL_ARGS=""
+          if [ -n "$LLM_MODEL" ]; then
+            MODEL_ARGS="--model $LLM_MODEL"
+          fi
+          OUT_PATH="reports/${TARGET_REPO}/pr-${PR_NUMBER}-review.md"
+          python3 skills/deepreview/scripts/run_ci_review.py /tmp/pr_bundle.json \
+            --provider "$LLM_PROVIDER" \
+            $MODEL_ARGS \
+            --output "$OUT_PATH"
+          python3 skills/deepreview/scripts/validate_report.py "$OUT_PATH"
+
+      - name: Commit and push report to DeepReview repository
+        run: |
+          git config user.name "deepreview-bot"
+          git config user.email "deepreview-bot@users.noreply.github.com"
+          OUT_PATH="reports/${TARGET_REPO}/pr-${PR_NUMBER}-review.md"
+          python3 skills/deepreview/scripts/publish_report.py "$OUT_PATH" --commit --push

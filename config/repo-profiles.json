@@ -1,0 +1,106 @@
+{
+  "$schema": "./repo-profiles.schema.json",
+  "version": 1,
+  "default_profile": "buildkite-default",
+  "presets": {
+    "buildkite-default": {
+      "label": "Buildkite 标准工作流",
+      "ci_system": "buildkite",
+      "ci_prefix": "buildkite/",
+      "main_pipeline": "ci",
+      "ci_commands": {
+        "run": "/ci run",
+        "retry": "/ci retry",
+        "cancel": "/ci cancel",
+        "stale": "/ci run --allow-stale"
+      },
+      "quick_labels": ["ready", "verified", "needs-review"],
+      "merge_method": "squash"
+    },
+    "github-actions": {
+      "label": "GitHub Actions 通用工作流",
+      "ci_system": "github-actions",
+      "ci_prefix": null,
+      "main_pipeline": null,
+      "ci_commands": null,
+      "quick_labels": ["ready", "approved", "bug", "enhancement"],
+      "merge_method": "squash"
+    }
+  },
+  "repositories": {
+    "vllm-project/vllm": {
+      "extends": "buildkite-default",
+      "domains": ["systems-ml-infra"],
+      "quick_labels": ["ready", "verified"],
+      "backbone_files": {
+        "tier1": [
+          "vllm/v1/attention/**",
+          "vllm/model_executor/layers/fused_moe/**",
+          "vllm/model_executor/kernels/**"
+        ],
+        "tier2": [
+          "vllm/platforms/**",
+          "vllm/envs.py",
+          "vllm/v1/engine/**"
+        ],
+        "tier3": [
+          ".buildkite/**",
+          "docker/**",
+          "requirements/**"
+        ]
+      }
+    },
+    "example/demo-repo": {
+      "extends": "buildkite-default",
+      "domains": ["backend-api"],
+      "backbone_files": {
+        "tier1": [
+          "src/auth/**",
+          "src/payments/**",
+          "src/storage/**"
+        ],
+        "tier2": [
+          "src/api/**",
+          "src/config/**"
+        ],
+        "tier3": [
+          ".buildkite/**",
+          ".github/workflows/**",
+          "Dockerfile*"
+        ]
+      }
+    }
+  },
+  "default_backbone_files": {
+    "tier1": [
+      "**/auth/**",
+      "**/security/**",
+      "**/crypto/**",
+      "**/billing/**",
+      "**/payment*/**",
+      "**/migrations/**",
+      "**/kernels/**",
+      "**/consensus/**"
+    ],
+    "tier2": [
+      "**/api/**",
+      "**/router*/**",
+      "**/middleware/**",
+      "**/scheduler/**",
+      "**/config/**",
+      "**/state/**",
+      "**/store/**"
+    ],
+    "tier3": [
+      ".buildkite/**",
+      ".github/workflows/**",
+      "Dockerfile*",
+      "docker-compose*",
+      "requirements*.txt",
+      "pyproject.toml",
+      "package.json",
+      "go.mod",
+      "Cargo.toml"
+    ]
+  }
+}

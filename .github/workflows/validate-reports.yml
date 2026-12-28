@@ -1,0 +1,40 @@
+name: Validate Reports & Run Tests
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Validate all PR review reports
+        run: python3 skills/deepreview/scripts/validate_report.py --dir reports
+
+      - name: Run Python script unit tests
+        run: python3 -m unittest discover -s tests -p "test_*.py" -v
+
+      - name: Syntax check & run Dashboard unit tests
+        run: |
+          node --check dashboard/core.js
+          node --check dashboard/github.js
+          node --check dashboard/demo.js
+          node --check dashboard/app.js
+          node --test tests/test_dashboard.mjs

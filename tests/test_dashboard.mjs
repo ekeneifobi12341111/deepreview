@@ -1,0 +1,149 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+
+import {
+  checkReviewStaleness,
+  classifyPR,
+  normalizeChecks,
+  parseRefs,
+  parseReview,
+  parseReviewSourcesText,
+  PROFILE_PRESETS,
+  renderLocalMarkdown,
+  resolveProfile,
+  resolveSourceForRepo,
+  splitFailures,
+  summarizeCi,
+} from "../dashboard/core.js";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const sampleReportPath = path.resolve(__dirname, "../reports/example/demo-repo/pr-101-review.md");
+
+test("parseRefs handles PR URLs, owner/repo#N, bare numbers, and rejects search text", () => {
+  assert.deepEqual(
+    parseRefs("https://github.com/vllm-project/vllm/pull/52921, example/demo#101 #7", "org/default"),
+    [
+      { repo: "vllm-project/vllm", number: 52921 },
+      { repo: "example/demo", number: 101 },
+      { repo: "org/default", number: 7 },
+    ]
+  );
+  assert.equal(parseRefs("@alex-chen webhook"), null);
+  assert.equal(parseRefs(""), null);
+});
+
+test("Buildkite /pr/ check normalization aligns PR jobs with base-branch baseline", () => {
+  const profile = PROFILE_PRESETS["buildkite-default"];
+  const checks = normalizeChecks([
+    { __typename: "StatusContext", context: "buildkite/ci/pr", state: "FAILURE", createdAt: "2026-12-28T10:00:00Z" },
+    { __typename: "StatusContext", context: "buildkite/ci/pr/flaky-e2e", state: "FAILURE", createdAt: "2026-12-28T10:01:00Z" },
+    { __typename: "StatusContext", context: "buildkite/ci/pr/unit-core", state: "SUCCESS", createdAt: "2026-12-28T10:01:00Z" },
+    { __typename: "StatusContext", context: "buildkite/amd-extra/pr/gpu", state: "FAILURE", createdAt: "2026-12-28T10:01:00Z" },
+  ]);
+
+  const ci = summarizeCi(checks, profile);
+  assert.equal(ci.state, "failed");
+  assert.equal(ci.failed.length, 1);
+  assert.equal(ci.failed[0].jobKey, "ci/flaky-e2e");
+  assert.equal(ci.aux.length, 1);
+
+  const prA = { key: "org/r#1", repo: "org/r", number: 1, state: "OPEN", base: "main", ci };
+  const prB = { key: "org/r#2", repo: "org/r", number: 2, state: "OPEN", base: "main", ci };
+  const baselines = new Map([["org/r@main", { total: 20, counts: new Map([["ci/flaky-e2e", 3]]) }]]);
+  const split = splitFailures(prA, [prA, prB], baselines);
+
+  assert.equal(split.own.length, 0);
+  assert.equal(split.shared.length, 1);
+  assert.equal(split.shared[0].evidence.base, 3);
+  assert.equal(split.shared[0].evidence.others.length, 1);
+
+  const cls = classifyPR(prA, split, profile);
+  assert.equal(cls.code, "ci-failed-flaky");
+  assert.equal(cls.action.id, "ci-retry");
+});
+
+test("classifyPR maps all maintainer workflow states to exact buttons", () => {
+  const bk = PROFILE_PRESETS["buildkite-default"];
+
+  const behindPr = {
+    state: "OPEN",
+    isDraft: false,
+    mergeable: "MERGEABLE",
+    base: "main",
+    behind: 3,
+    canUpdate: true,
+    ci: { state: "none", failed: [], running: [], pass: 0 },
+  };
+  assert.equal(classifyPR(behindPr, { own: [], shared: [] }, bk).action.id, "update-and-run");
+
+  const readyPr = {
+    state: "OPEN",
+    isDraft: false,
+    mergeable: "MERGEABLE",
+    base: "main",
+    behind: 0,
+    reviewDecision: "APPROVED",
+    ci: { state: "passed", failed: [], running: [], pass: 5 },
+  };
+  const readyCls = classifyPR(readyPr, { own: [], shared: [] }, bk);
+  assert.equal(readyCls.label, "Ready to merge");
+  assert.equal(readyCls.action.id, "merge");
+
+  const conflictPr = { ...readyPr, mergeable: "CONFLICTING" };
+  assert.equal(classifyPR(conflictPr, { own: [], shared: [] }, bk).label, "Merge conflicts");
+});
+
+test("parseReview extracts Front Matter, verdict, §1 summary, §9 English comments, §10 summary, and detects staleness", () => {
+  const raw = fs.readFileSync(sampleReportPath, "utf-8");
+  const parsed = parseReview(raw);
+
+  assert.equal(parsed.meta.pr, "101");
+  assert.equal(parsed.meta.repo, "example/demo-repo");
+  assert.equal(parsed.verdict, "needs-work");
+  assert.ok(parsed.summary.includes("Webhook"));
+  assert.equal(parsed.englishComments.length, 3);
+  assert.equal(parsed.englishComments[0].anchor, "src/api/webhook_worker.py:74-96");
+  assert.ok(parsed.overallEnglishSummary.includes("webhook retry queue"));
+
+  const fresh = checkReviewStaleness(parsed, "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b");
+  assert.equal(fresh.status, "fresh");
+  const stale = checkReviewStaleness(parsed, "0000000000000000000000000000000000000000");
+  assert.equal(stale.status, "stale");
+});
+
+test("parseReview falls back to §8 verdict when Front Matter is absent", () => {
+  const legacy = "# PR #9\n\n## 1. 总结\n\n简短总结。\n\n## 8. 结论 (Verdict)\n\n🔴 BLOCK — 存在空指针。\n";
+  const parsed = parseReview(legacy);
+  assert.equal(parsed.verdict, "block");
+  assert.equal(checkReviewStaleness(parsed, "abc123").status, "unknown");
+});
+
+test("resolveSourceForRepo supports wildcard multi-repo templates and single-repo sources", () => {
+  const sources = parseReviewSourcesText(`
+    DeepReview | ekeneifobi12341111/deepreview | reports/{owner}/{repo}/pr-{number}-review.md | *
+    vLLM ROCm | shen-shanshan/vllm-dev-skills | skills/vllm-rocm-pr-review/outputs/pr-{number}-review.md | vllm-project/vllm
+  `);
+  assert.equal(sources.length, 2);
+
+  const wild = resolveSourceForRepo(sources[0], "example/demo-repo");
+  assert.equal(wild.dir, "reports/example/demo-repo");
+  assert.ok(wild.fileRegex.test("pr-101-review.md"));
+
+  assert.equal(resolveSourceForRepo(sources[1], "example/demo-repo"), null);
+  const specific = resolveSourceForRepo(sources[1], "vllm-project/vllm");
+  assert.equal(specific.dir, "skills/vllm-rocm-pr-review/outputs");
+});
+
+test("resolveProfile merges custom overrides cleanly and renderLocalMarkdown escapes XSS while preserving Mermaid", () => {
+  const custom = resolveProfile("org/web", { "org/web": { preset: "github-actions" } }, "buildkite-default");
+  assert.equal(custom.ciPrefix, null);
+  assert.equal(custom.ciCommands, null);
+
+  const html = renderLocalMarkdown('<script>alert(1)</script>\n\n```mermaid\nflowchart TD\n  A --> B\n```');
+  assert.ok(!html.includes("<script>"));
+  assert.ok(html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
+  assert.ok(html.includes('<pre class="mermaid-src">flowchart TD'));
+});
