@@ -25,6 +25,13 @@ export const REVIEW_VERDICTS = {
   lgtm: { text: "✅ LGTM", short: "LGTM", tone: "good" },
 };
 
+export const ROADMAP_STATUSES = {
+  aligned: { text: "Roadmap 已对齐", short: "对齐", tone: "good" },
+  partial: { text: "Roadmap 部分对齐", short: "部分对齐", tone: "warn" },
+  drifted: { text: "Roadmap 存在偏离", short: "偏离", tone: "bad" },
+  "n/a": { text: "Roadmap N/A", short: "N/A", tone: "neutral" },
+};
+
 export const PROFILE_PRESETS = {
   "buildkite-default": {
     ciSystem: "buildkite",

@@ -9,19 +9,27 @@ reviewed_at: 2026-12-28T10:30:00Z
 skill: deepreview
 domain: backend-api
 ci_status: failed-likely-unrelated
+roadmap_ref: docs/webhook-reliability-roadmap.md
+roadmap_hash: 8a3f91c20b4d
+roadmap_status: partial
+review_round: 2
+prev_head_sha: 4e2c1190b77a65c12098fe4310a5520c8b7f1200
+delta_mode: incremental
+delta_counts: resolved:1,open:2,new:0
+reviewer_models: anthropic:claude-sonnet-4 + openai:gpt-4.1
 ---
 
 # PR #101: Add idempotent webhook retry queue with exponential backoff
 
 > **Author**: @alex-chen | **State**: OPEN | **Date**: 2026-12-28
 > **Branch**: \`feat/webhook-retry-queue\` → \`main\` | **Labels**: \`backend\`, \`ready\`
-> **Changes**: +342 -48 lines across 6 files | **规则域**: \`general\`, \`backend-api\`
+> **Changes**: +342 -48 lines across 6 files | **规则域**: \`general\`, \`backend-api\` | **Round**: 2 (\`incremental\`)
 
 ---
 
 ## 1. 总结 (Summary)
 
-本 PR 为 Webhook 投递子系统新增了带指数退避（Exponential Backoff）的异步重试队列，并通过 \`delivery_id\` 幂等键避免上游超时重试导致的重复投递。整体设计清晰，但在数据库事务持锁期间执行外部 HTTP 调用以及幂等键并发写入存在竞态，建议修复后再合入。
+本 PR 为 Webhook 投递子系统新增了带指数退避（Exponential Backoff）的异步重试队列，并通过 \`delivery_id\` 幂等键避免上游超时重试导致的重复投递。第 2 轮已修复默认退避基线配置问题（\`R1-F3\`），但数据库事务持锁期间执行外部 HTTP 调用以及幂等键并发写入竞态仍待解决。
 
 ## 2. 背景与动机 (Background & Motivation)
 
@@ -51,14 +59,30 @@ flowchart TD
     G -->|"5xx / 超时"| I["计算指数退避 next_retry_at"]
 \`\`\`
 
+## 6. 风险与潜在问题 (Risk Analysis)
+
+### 路线对齐与细节回写建议
+
+| 已兑现项 | 偏离或遗漏项 | 建议回写路线图 |
+| --- | --- | --- |
+| Phase 2 异步持久化重试队列与指数退避状态机 | 多 Worker 并发隔离（\`SKIP LOCKED\`）与连接池隔离尚未落地 | 已引入 \`WEBHOOK_BASE_DELAY_MS=1000\`，建议同步更新路线图默认参数表 |
+
 ## 7. Review 意见 (Findings)
 
-**⚠️【性能】数据库事务持有期间执行外部 HTTP POST 投递** \`[已验证]\`
+### 本轮变更追踪表 (Round 2)
+
+| ID | 严重度 | 上轮问题 | 当前状态 | 证据锚点 |
+| --- | :---: | --- | :---: | --- |
+| R1-F1 | ⚠️ | 数据库事务持有期间执行外部 HTTP POST | Unresolved | \`src/api/webhook_worker.py:74-96\` |
+| R1-F2 | ⚠️ | 多 Worker 拉取缺少 \`SKIP LOCKED\` 且 \`delivery_id\` 无唯一约束 | Unresolved | \`src/storage/migrations/0014_webhook_queue.sql:8\` |
+| R1-F3 | 📝 | \`WEBHOOK_BASE_DELAY_MS\` 默认值过低（500ms） | Resolved | \`src/config/settings.py:19\` 已调整为 \`1000\` |
+
+**⚠️ [R1-F1]【性能】数据库事务持有期间执行外部 HTTP POST 投递** \`[已验证]\`
 - **问题**：\`src/api/webhook_worker.py:74-96\` 在 \`with db.transaction():\` 内部直接调用 \`http_client.post(..., timeout=15)\`。
 - **触发条件与影响**：下游超时高峰期会占满数据库连接池，拖垮主站 API。
 - **行动**：建议作者拆分为短事务抢占租约 + 事务外 HTTP 投递 + 短事务写回状态。
 
-**⚠️【正确性】多 Worker 拉取缺少 \`FOR UPDATE SKIP LOCKED\` 且 \`delivery_id\` 无唯一约束** \`[已验证]\`
+**⚠️ [R1-F2]【正确性】多 Worker 拉取缺少 \`FOR UPDATE SKIP LOCKED\` 且 \`delivery_id\` 无唯一约束** \`[已验证]\`
 - **问题**：\`src/storage/migrations/0014_webhook_queue.sql:8\` 仅建普通索引，Worker 使用普通 \`SELECT ... LIMIT 50\`。
 - **触发条件与影响**：双副本并发时会重复投递同一批 Webhook。
 - **行动**：建议作者补充 \`UNIQUE\` 约束与 \`SKIP LOCKED\`。

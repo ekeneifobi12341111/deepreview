@@ -53,6 +53,17 @@
     "example/demo-repo": {
       "extends": "buildkite-default",
       "domains": ["backend-api"],
+      "roadmap_paths": [
+        "docs/roadmap.md",
+        "ROADMAP.md"
+      ],
+      "max_roadmap_chars": 14000,
+      "rlcr": {
+        "critic_provider": "openai",
+        "critic_policy": "auto",
+        "max_rounds": 3,
+        "needs_work_policy": "pragmatic"
+      },
       "backbone_files": {
         "tier1": [
           "src/auth/**",
@@ -72,8 +83,36 @@
     },
     "ekeneifobi12341111/deepreview": {
       "extends": "github-actions",
-      "domains": ["frontend-web", "backend-api"]
+      "domains": ["frontend-web", "backend-api"],
+      "roadmap_paths": [
+        "docs/roadmap.md",
+        "ROADMAP.md"
+      ],
+      "max_roadmap_chars": 14000,
+      "rlcr": {
+        "verify_commands": [
+          "python3 skills/deepreview/scripts/validate_report.py --dir reports",
+          "python3 -m unittest discover -s tests -p \"test_*.py\"",
+          "node --test tests/test_dashboard.mjs"
+        ],
+        "reviewer_provider": "openai",
+        "critic_provider": "openai",
+        "critic_policy": "auto",
+        "max_rounds": 3,
+        "needs_work_policy": "pragmatic"
+      }
     }
+  },
+  "default_max_roadmap_chars": 14000,
+  "default_rlcr": {
+    "verify_commands": [],
+    "reviewer_provider": "openai",
+    "reviewer_model": null,
+    "critic_provider": "none",
+    "critic_model": null,
+    "critic_policy": "auto",
+    "max_rounds": 3,
+    "needs_work_policy": "pragmatic"
   },
   "default_backbone_files": {
     "tier1": [

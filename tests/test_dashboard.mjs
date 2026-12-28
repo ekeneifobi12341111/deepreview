@@ -5,13 +5,16 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import {
+  buildRerunCommand,
   checkReviewStaleness,
   classifyPR,
   isValidRepoName,
   mergeRepoOptions,
   normalizeChecks,
+  parseDeltaCounts,
   parseRefs,
   parseReview,
+  parseReviewerModels,
   parseReviewSourcesText,
   PROFILE_PRESETS,
   renderLocalMarkdown,
@@ -271,5 +274,49 @@ test("summarizeCi auto-falls back to non-Buildkite checks (e.g. GitHub Actions) 
   assert.equal(mixedCi.pass, 1);
   assert.equal(mixedCi.other.pass, 1);
 });
+
+test("parseReview extracts v2 Round, Delta counts, Roadmap anchor, and dual-model provenance with full backward compatibility", async () => {
+  assert.deepEqual(parseDeltaCounts("resolved:2,open:1,new:0"), { resolved: 2, open: 1, new: 0 });
+  assert.equal(parseDeltaCounts("bad-format"), null);
+  assert.deepEqual(parseReviewerModels("anthropic:claude-sonnet-4 + openai:gpt-4.1"), [
+    "anthropic:claude-sonnet-4",
+    "openai:gpt-4.1",
+  ]);
+
+  // Legacy report keeps clean defaults
+  const legacyRaw = fs.readFileSync(sampleReportPath, "utf-8");
+  const legacyParsed = parseReview(legacyRaw);
+  assert.equal(legacyParsed.reviewRound, 1);
+  assert.equal(legacyParsed.hasRoundMeta, false);
+  assert.equal(legacyParsed.deltaCounts, null);
+  assert.equal(legacyParsed.roadmap, null);
+  assert.equal(legacyParsed.isDualModel, false);
+
+  // Demo PR #101 showcases v2 Round 2 + Roadmap + Dual-model metadata
+  const { createDemoBundle } = await import("../dashboard/demo.js");
+  const demo = createDemoBundle();
+  const r101 = demo.demoReports.get("example/demo-repo#101").parsed;
+  assert.equal(r101.reviewRound, 2);
+  assert.equal(r101.deltaMode, "incremental");
+  assert.deepEqual(r101.deltaCounts, { resolved: 1, open: 2, new: 0 });
+  assert.equal(r101.roadmap.ref, "docs/webhook-reliability-roadmap.md");
+  assert.equal(r101.roadmap.status, "partial");
+  assert.equal(r101.isDualModel, true);
+  assert.equal(r101.reviewerModels.length, 2);
+
+  // buildRerunCommand appends --prev-report (and --roadmap) when an existing report is present
+  const pr = { repo: "example/demo-repo", number: 101 };
+  const initialCmd = buildRerunCommand(pr);
+  assert.ok(!initialCmd.includes("--prev-report"));
+
+  const rerunCmd = buildRerunCommand(pr, {
+    status: "ready",
+    path: "reports/example/demo-repo/pr-101-review.md",
+    review: r101,
+  });
+  assert.ok(rerunCmd.includes("--prev-report reports/example/demo-repo/pr-101-review.md"));
+  assert.ok(rerunCmd.includes("--roadmap docs/webhook-reliability-roadmap.md"));
+});
+
 
 

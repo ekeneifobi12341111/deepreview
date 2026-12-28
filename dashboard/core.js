@@ -7,6 +7,7 @@ export {
   pinKey,
   PROFILE_PRESETS,
   REVIEW_VERDICTS,
+  ROADMAP_STATUSES,
   safeUrl,
   shortRef,
   STATUS_STATES,
@@ -26,11 +27,14 @@ export {
   summarizeCi,
 } from "./core/ci.js";
 export {
+  buildRerunCommand,
   checkReviewStaleness,
   cleanReviewSource,
   formatReviewSourcesText,
   markdownPlainText,
+  parseDeltaCounts,
   parseReview,
+  parseReviewerModels,
   parseReviewSourcesText,
   resolveSourceForRepo,
 } from "./core/reviews.js";

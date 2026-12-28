@@ -70,9 +70,38 @@ export function markdownPlainText(markdown) {
     .trim();
 }
 
+export function parseDeltaCounts(raw) {
+  if (!raw || typeof raw !== "string") return null;
+  const out = {};
+  for (const part of raw.split(",")) {
+    const item = part.trim();
+    if (!item) continue;
+    const match = item.match(/^([a-zA-Z_]+)\s*:\s*(\d+)$/);
+    if (!match) return null;
+    out[match[1].toLowerCase()] = Number(match[2]);
+  }
+  if (
+    typeof out.resolved !== "number" ||
+    typeof out.open !== "number" ||
+    typeof out.new !== "number"
+  ) {
+    return null;
+  }
+  return { resolved: out.resolved, open: out.open, new: out.new };
+}
+
+export function parseReviewerModels(raw) {
+  if (!raw || typeof raw !== "string") return [];
+  return raw
+    .split("+")
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
 /**
- * Parse DeepReview Markdown report: YAML Front Matter, verdict (with §8 fallback),
- * §1 summary, §9 copyable English inline comments, and §10 overall English summary.
+ * Parse DeepReview Markdown report: YAML Front Matter (including optional v2
+ * Roadmap, Delta, and dual-model fields), verdict (with §8 fallback), §1 summary,
+ * §9 copyable English inline comments, and §10 overall English summary.
  */
 export function parseReview(text) {
   const meta = {};
@@ -126,6 +155,19 @@ export function parseReview(text) {
   const s10Match = sec10.match(/```(?:text)?\r?\n([\s\S]*?)```/);
   const overallEnglishSummary = s10Match ? s10Match[1].trim() : markdownPlainText(sec10);
 
+  // Optional v2 Front Matter fields (backward compatible with legacy round-1 reports)
+  const parsedRound = /^\d+$/.test(meta.review_round || "") ? Math.max(1, Number(meta.review_round)) : 1;
+  const deltaCounts = parseDeltaCounts(meta.delta_counts);
+  const roadmap =
+    meta.roadmap_ref || meta.roadmap_hash || meta.roadmap_status
+      ? {
+          ref: meta.roadmap_ref || "",
+          hash: meta.roadmap_hash || "",
+          status: (meta.roadmap_status || "").toLowerCase(),
+        }
+      : null;
+  const reviewerModels = parseReviewerModels(meta.reviewer_models);
+
   return {
     meta,
     body,
@@ -134,7 +176,27 @@ export function parseReview(text) {
     summary,
     englishComments,
     overallEnglishSummary,
+    reviewRound: parsedRound,
+    hasRoundMeta: Boolean(meta.review_round),
+    prevHeadSha: meta.prev_head_sha || "",
+    deltaMode: meta.delta_mode || "",
+    deltaCounts,
+    roadmap,
+    reviewerModels,
+    isDualModel: reviewerModels.length >= 2,
   };
+}
+
+export function buildRerunCommand(pr, info = null) {
+  const base = `python3 skills/deepreview/scripts/fetch_pr_data.py ${pr.repo}#${pr.number} --include-ci --compare-base`;
+  if (!info || info.status !== "ready" || !info.review) return base;
+  const reportPath = info.path || `reports/${pr.repo}/pr-${pr.number}-review.md`;
+  let cmd = `${base} --prev-report ${reportPath}`;
+  const roadmapRef = info.review?.roadmap?.ref;
+  if (roadmapRef && !/[\s"'`$\\]/.test(roadmapRef) && !roadmapRef.includes(",")) {
+    cmd += ` --roadmap ${roadmapRef}`;
+  }
+  return cmd;
 }
 
 export function checkReviewStaleness(review, prHeadOid) {

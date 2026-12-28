@@ -15,7 +15,22 @@ import sys
 from pathlib import Path
 from typing import Any
 
+_SCRIPTS_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+
+from pr_data.delta import (  # noqa: E402
+    CLOSED_FINDING_STATUSES,
+    FINDING_ID_RE,
+    extract_section,
+    parse_front_matter,
+    parse_previous_report,
+    parse_section7_findings,
+)
+
 VALID_VERDICTS = {"block", "needs-work", "lgtm"}
+VALID_ROADMAP_STATUSES = {"aligned", "partial", "drifted", "n/a"}
+VALID_DELTA_MODES = {"initial", "incremental", "rebased_fallback", "same_commit"}
 VERDICT_HEADING_MAP = {
     "block": "BLOCK",
     "needs-work": "NEEDS WORK",
@@ -48,48 +63,35 @@ INTERNAL_RULE_LEAK_RE = re.compile(
 )
 
 
-def parse_front_matter(text: str) -> tuple[dict[str, str], str]:
-    clean = text.lstrip("\ufeff")
-    match = re.match(r"^---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)", clean)
-    if not match:
-        return {}, clean
-    meta: dict[str, str] = {}
-    for line in match.group(1).splitlines():
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#"):
+def parse_delta_counts(raw: str) -> dict[str, int] | None:
+    """Parse `resolved:2,open:1,new:0` into a validated integer dictionary."""
+    if not raw or not raw.strip():
+        return None
+    parsed: dict[str, int] = {}
+    for part in raw.split(","):
+        item = part.strip()
+        if not item:
             continue
-        kv = re.match(r"^([\w-]+):\s*(.*?)\s*$", stripped)
-        if kv:
-            val = kv.group(2)
-            if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
-                val = val[1:-1]
-            meta[kv.group(1)] = val
-    return meta, clean[match.end() :]
+        m = re.match(r"^([a-zA-Z_]+)\s*:\s*(\d+)$", item)
+        if not m:
+            return None
+        parsed[m.group(1).lower()] = int(m.group(2))
+    if not {"resolved", "open", "new"}.issubset(parsed.keys()):
+        return None
+    return parsed
 
 
-def extract_section(body: str, num: int) -> str:
-    lines = body.splitlines()
-    start = -1
-    pat = re.compile(rf"^##\s+{num}\.\s+")
-    for idx, line in enumerate(lines):
-        if pat.match(line):
-            start = idx + 1
-            break
-    if start < 0:
-        return ""
-    out: list[str] = []
-    for line in lines[start:]:
-        if re.match(r"^##\s+", line):
-            break
-        out.append(line)
-    return "\n".join(out).strip()
-
-
-def validate_report_text(text: str, filename: str = "<memory>") -> dict[str, Any]:
+def validate_report_text(
+    text: str,
+    filename: str = "<memory>",
+    *,
+    prev_report_text: str | None = None,
+) -> dict[str, Any]:
     errors: list[str] = []
     warnings: list[str] = []
 
     meta, body = parse_front_matter(text)
+    review_round = 1
     if not meta:
         errors.append("Missing YAML front matter block (--- ... ---) at top of file.")
     else:
@@ -120,6 +122,55 @@ def validate_report_text(text: str, filename: str = "<memory>") -> dict[str, Any
                 f"Front matter 'reviewed_at' must be ISO 8601 UTC timestamp, got '{meta['reviewed_at']}'"
             )
 
+        # Optional Module 1 (Roadmap) Front Matter fields
+        if meta.get("roadmap_hash") and not re.match(r"^[0-9a-fA-F]{8,64}$", meta["roadmap_hash"]):
+            errors.append(
+                f"Front matter 'roadmap_hash' must be an 8-64 char hex digest, got '{meta['roadmap_hash']}'"
+            )
+        if meta.get("roadmap_status") and meta["roadmap_status"] not in VALID_ROADMAP_STATUSES:
+            errors.append(
+                f"Front matter 'roadmap_status' must be one of {sorted(VALID_ROADMAP_STATUSES)}, "
+                f"got '{meta['roadmap_status']}'"
+            )
+
+        # Optional Module 2 (Delta) Front Matter fields
+        if meta.get("review_round"):
+            if not re.match(r"^\d+$", meta["review_round"]) or int(meta["review_round"]) < 1:
+                errors.append(
+                    f"Front matter 'review_round' must be an integer >= 1, got '{meta['review_round']}'"
+                )
+            else:
+                review_round = int(meta["review_round"])
+
+        if meta.get("prev_head_sha"):
+            if not re.match(r"^[0-9a-fA-F]{40}$", meta["prev_head_sha"]):
+                errors.append(
+                    f"Front matter 'prev_head_sha' must be a full 40-char commit SHA, got '{meta['prev_head_sha']}'"
+                )
+            if review_round < 2:
+                errors.append(
+                    "Front matter 'prev_head_sha' requires 'review_round' >= 2."
+                )
+            if (
+                meta.get("head_sha")
+                and meta["prev_head_sha"].lower() == meta["head_sha"].lower()
+                and meta.get("delta_mode") != "same_commit"
+            ):
+                errors.append(
+                    "Front matter 'prev_head_sha' must differ from 'head_sha' (unless delta_mode is 'same_commit')."
+                )
+
+        if meta.get("delta_mode") and meta["delta_mode"] not in VALID_DELTA_MODES:
+            errors.append(
+                f"Front matter 'delta_mode' must be one of {sorted(VALID_DELTA_MODES)}, got '{meta['delta_mode']}'"
+            )
+
+        if meta.get("delta_counts") and parse_delta_counts(meta["delta_counts"]) is None:
+            errors.append(
+                "Front matter 'delta_counts' must match 'resolved:<n>,open:<n>,new:<n>', "
+                f"got '{meta['delta_counts']}'"
+            )
+
     lines = body.splitlines()
     for sec_num, pattern in REQUIRED_SECTIONS:
         if not any(re.match(pattern, line) for line in lines):
@@ -147,6 +198,58 @@ def validate_report_text(text: str, filename: str = "<memory>") -> dict[str, Any
                     f"but §8 says '{normalized}'."
                 )
 
+    # Module 2 Delta validation (active only for review_round >= 2 or prev_head_sha present)
+    is_delta_report = review_round >= 2 or bool(meta.get("prev_head_sha"))
+    sec7_info = parse_section7_findings(sec7, default_round=review_round) if sec7 else None
+    if is_delta_report:
+        prev_open_ids: list[str] = []
+        prev_closed_ids: set[str] = set()
+        if prev_report_text:
+            prev_parsed = parse_previous_report(prev_report_text)
+            prev_open_ids = prev_parsed["findings_info"]["open_ids"]
+            prev_closed_ids = set(prev_parsed["findings_info"]["closed_ids"])
+
+        if sec7_info is None or not sec7_info["has_tracking_table"]:
+            if prev_open_ids or (meta.get("prev_head_sha") and sec7):
+                errors.append(
+                    "Round >= 2 delta report must include a §7 tracking table referencing Finding IDs (e.g. R1-F1)."
+                )
+            elif not prev_report_text and meta.get("prev_head_sha"):
+                errors.append(
+                    "Section §7 delta tracking table is required when 'prev_head_sha' is set."
+                )
+
+        if sec7_info is not None:
+            tracked_ids = {r["id"] for r in sec7_info["tracking_rows"]} | set(sec7_info["all_ids"])
+            if prev_open_ids:
+                missing_ids = [fid for fid in prev_open_ids if fid not in tracked_ids]
+                if missing_ids:
+                    errors.append(
+                        f"Section §7 delta tracking table omitted previous-round open Finding ID(s): {', '.join(missing_ids)}"
+                    )
+            if prev_closed_ids:
+                reused_new = [
+                    f["id"]
+                    for f in sec7_info["findings"]
+                    if f["id"] in prev_closed_ids and f["status"] == "New"
+                ]
+                if reused_new:
+                    errors.append(
+                        f"Closed Finding ID(s) must not be reused as New: {', '.join(reused_new)}"
+                    )
+
+            # Iron law: unresolved / reopened 🔴 blockers forbid verdict == lgtm
+            open_blockers = [
+                f["id"]
+                for f in sec7_info["findings"]
+                if f["severity"] == "block" and f["status"] not in CLOSED_FINDING_STATUSES
+            ]
+            if open_blockers and verdict == "lgtm":
+                errors.append(
+                    "Verdict cannot be 'lgtm' while blocking (🔴) finding(s) remain unresolved/reopened: "
+                    f"{', '.join(open_blockers)}"
+                )
+
     # Check §10 English overall summary word count (<= 100 words)
     if sec10:
         code_blocks = re.findall(r"```(?:text)?\r?\n([\s\S]*?)```", sec10)
@@ -169,6 +272,15 @@ def validate_report_text(text: str, filename: str = "<memory>") -> dict[str, Any
             warnings.append(
                 "Section §9 should cite diff right-side file/line anchors like `path/to/file.py:42-48`."
             )
+
+    # Check that internal Finding IDs (R{n}-F{m}) do not leak into external §9 / §10 English comments
+    for sec_label, sec_text in (("§9", sec9), ("§10", sec10)):
+        if sec_text:
+            leaked_fid = FINDING_ID_RE.search(sec_text)
+            if leaked_fid:
+                warnings.append(
+                    f"Internal finding ID '{leaked_fid.group(1)}' leaked into external English section {sec_label}."
+                )
 
     # Check Mermaid diagrams
     mermaid_blocks = re.findall(r"```mermaid\r?\n([\s\S]*?)```", body)
@@ -199,6 +311,7 @@ def validate_report_text(text: str, filename: str = "<memory>") -> dict[str, Any
         "file": filename,
         "ok": len(errors) == 0,
         "meta": meta,
+        "findings": sec7_info["findings"] if sec7_info else [],
         "errors": errors,
         "warnings": warnings,
     }
@@ -228,6 +341,12 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Validate DeepReview PR report Markdown files.")
     parser.add_argument("paths", nargs="*", type=Path, help="Report file(s) or directory(ies) to validate")
     parser.add_argument("--dir", type=Path, default=None, help="Recursively validate pr-*-review.md under dir")
+    parser.add_argument(
+        "--prev-report",
+        type=Path,
+        default=None,
+        help="Optional previous-round report to verify Finding ID inheritance in §7",
+    )
     parser.add_argument("--strict", action="store_true", help="Treat warnings as errors")
     parser.add_argument("--json", action="store_true", help="Output JSON results")
     args = parser.parse_args(argv)
@@ -237,11 +356,18 @@ def main(argv: list[str] | None = None) -> int:
         print("No report files found to validate.", file=sys.stderr)
         return 1
 
+    prev_text: str | None = None
+    if args.prev_report:
+        if not args.prev_report.is_file():
+            print(f"Previous report not found: {args.prev_report}", file=sys.stderr)
+            return 1
+        prev_text = args.prev_report.read_text(encoding="utf-8")
+
     results = []
     failed = False
     for path in targets:
         text = path.read_text(encoding="utf-8")
-        res = validate_report_text(text, str(path))
+        res = validate_report_text(text, str(path), prev_report_text=prev_text)
         if args.strict and res["warnings"]:
             res["ok"] = False
         results.append(res)
@@ -254,7 +380,8 @@ def main(argv: list[str] | None = None) -> int:
         for res in results:
             status = "PASS" if res["ok"] else "FAIL"
             meta = res["meta"]
-            summary = f"{meta.get('repo', '?')}#{meta.get('pr', '?')} ({meta.get('verdict', '?')})"
+            rnd = f" r{meta['review_round']}" if meta.get("review_round") else ""
+            summary = f"{meta.get('repo', '?')}#{meta.get('pr', '?')}{rnd} ({meta.get('verdict', '?')})"
             print(f"[{status}] {res['file']} — {summary}")
             for err in res["errors"]:
                 print(f"  ERROR: {err}")
@@ -265,6 +392,4 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    import json
-
     raise SystemExit(main())

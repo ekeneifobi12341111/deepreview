@@ -40,6 +40,13 @@ from pr_data.config import (  # noqa: E402
     parse_pr_target,
     resolve_repo_profile,
 )
+from pr_data.delta import (  # noqa: E402
+    DEFAULT_MAX_DELTA_CHARS,
+    build_delta_context,
+    discover_previous_report,
+    parse_previous_report,
+    parse_section7_findings,
+)
 from pr_data.diff import (  # noqa: E402
     LOCKFILE_PATTERNS,
     is_lock_or_generated,
@@ -48,9 +55,17 @@ from pr_data.diff import (  # noqa: E402
 from pr_data.github_client import (  # noqa: E402
     API_ROOT,
     API_VERSION,
+    GitHubAPIError,
     GitHubClient,
     fetch_base_baseline,
     fetch_commit_checks,
+)
+from pr_data.roadmap import (  # noqa: E402
+    DEFAULT_MAX_ROADMAP_CHARS,
+    compute_roadmap_hash,
+    extract_roadmap_refs_from_pr_body,
+    resolve_roadmap_context,
+    trim_roadmap_content,
 )
 
 
@@ -65,20 +80,27 @@ def fetch_pr_bundle(
     base_commits: int = 15,
     max_diff_chars: int = 100000,
     force_rest: bool = False,
+    roadmap_refs: list[str] | None = None,
+    max_roadmap_chars: int | None = None,
+    prev_report: Path | None = None,
+    auto_prev: bool = False,
+    reports_root: Path | None = None,
+    max_delta_chars: int = DEFAULT_MAX_DELTA_CHARS,
+    client: GitHubClient | None = None,
 ) -> dict[str, Any]:
-    client = GitHubClient(token=token, force_rest=force_rest)
+    gh = client or GitHubClient(token=token, force_rest=force_rest)
     profile = resolve_repo_profile(config, repo)
 
-    pr = client.get_json(f"repos/{repo}/pulls/{pr_number}")
-    files_raw = client.get_json(f"repos/{repo}/pulls/{pr_number}/files?per_page=100", paginate=True)
-    issue_comments = client.get_json(
+    pr = gh.get_json(f"repos/{repo}/pulls/{pr_number}")
+    files_raw = gh.get_json(f"repos/{repo}/pulls/{pr_number}/files?per_page=100", paginate=True)
+    issue_comments_raw = gh.get_json(
         f"repos/{repo}/issues/{pr_number}/comments?per_page=100", paginate=True
     )
-    review_comments = client.get_json(
+    review_comments_raw = gh.get_json(
         f"repos/{repo}/pulls/{pr_number}/comments?per_page=100", paginate=True
     )
-    reviews = client.get_json(f"repos/{repo}/pulls/{pr_number}/reviews?per_page=100", paginate=True)
-    diff_raw = client.get_text(f"repos/{repo}/pulls/{pr_number}", accept="application/vnd.github.v3.diff")
+    reviews_raw = gh.get_json(f"repos/{repo}/pulls/{pr_number}/reviews?per_page=100", paginate=True)
+    diff_raw = gh.get_text(f"repos/{repo}/pulls/{pr_number}", accept="application/vnd.github.v3.diff")
 
     backbone_cfg = profile.get("backbone_files", {})
     files = []
@@ -107,13 +129,82 @@ def fetch_pr_bundle(
     base_ref = (pr.get("base") or {}).get("ref", "main")
 
     if include_ci and head_sha:
-        checks = fetch_commit_checks(client, repo, head_sha)
+        checks = fetch_commit_checks(gh, repo, head_sha)
         baseline = None
         if compare_base:
-            baseline = fetch_base_baseline(client, repo, base_ref, profile, commit_limit=base_commits)
+            baseline = fetch_base_baseline(gh, repo, base_ref, profile, commit_limit=base_commits)
         ci_summary = summarize_ci(checks, profile, base_baseline=baseline)
 
-    return {
+    issue_comments = [
+        {
+            "id": c.get("id"),
+            "user": (c.get("user") or {}).get("login"),
+            "created_at": c.get("created_at"),
+            "body": c.get("body") or "",
+        }
+        for c in (issue_comments_raw if isinstance(issue_comments_raw, list) else [])
+    ]
+    review_comments = [
+        {
+            "id": c.get("id"),
+            "user": (c.get("user") or {}).get("login"),
+            "path": c.get("path"),
+            "line": c.get("line") or c.get("original_line"),
+            "created_at": c.get("created_at"),
+            "body": c.get("body") or "",
+        }
+        for c in (review_comments_raw if isinstance(review_comments_raw, list) else [])
+    ]
+    reviews = [
+        {
+            "id": r.get("id"),
+            "user": (r.get("user") or {}).get("login"),
+            "state": r.get("state"),
+            "submitted_at": r.get("submitted_at"),
+            "body": r.get("body") or "",
+        }
+        for r in (reviews_raw if isinstance(reviews_raw, list) else [])
+    ]
+
+    roadmap_data = resolve_roadmap_context(
+        client=gh,
+        repo=repo,
+        pr_title=pr.get("title") or "",
+        pr_body=pr.get("body") or "",
+        head_sha=head_sha,
+        base_ref=base_ref,
+        changed_files=[f["filename"] for f in files],
+        profile=profile,
+        cli_roadmaps=roadmap_refs,
+        max_chars=max_roadmap_chars,
+    )
+
+    resolved_prev_path = prev_report
+    if resolved_prev_path is None and auto_prev:
+        root = reports_root or Path(__file__).resolve().parents[3]
+        resolved_prev_path = discover_previous_report(root, repo, pr_number)
+
+    delta_data: dict[str, Any] | None = None
+    if resolved_prev_path is not None:
+        if not resolved_prev_path.is_file():
+            raise FileNotFoundError(f"Previous report not found: {resolved_prev_path}")
+        prev_text = resolved_prev_path.read_text(encoding="utf-8")
+        delta_data = build_delta_context(
+            client=gh,
+            repo=repo,
+            head_sha=head_sha or "",
+            full_diff=diff_raw,
+            pr_files=files,
+            issue_comments=issue_comments,
+            review_comments=review_comments,
+            reviews=reviews,
+            prev_report_text=prev_text,
+            prev_report_path=str(resolved_prev_path),
+            roadmap_hash=(roadmap_data or {}).get("roadmap_hash"),
+            max_delta_chars=max_delta_chars,
+        )
+
+    bundle: dict[str, Any] = {
         "repo": repo,
         "pr_number": pr_number,
         "profile": profile,
@@ -150,44 +241,22 @@ def fetch_pr_bundle(
         "diff": diff_text,
         "diff_truncated": diff_truncated,
         "diff_omitted_files": omitted_files,
-        "issue_comments": [
-            {
-                "id": c.get("id"),
-                "user": (c.get("user") or {}).get("login"),
-                "created_at": c.get("created_at"),
-                "body": c.get("body") or "",
-            }
-            for c in (issue_comments if isinstance(issue_comments, list) else [])
-        ],
-        "review_comments": [
-            {
-                "id": c.get("id"),
-                "user": (c.get("user") or {}).get("login"),
-                "path": c.get("path"),
-                "line": c.get("line") or c.get("original_line"),
-                "created_at": c.get("created_at"),
-                "body": c.get("body") or "",
-            }
-            for c in (review_comments if isinstance(review_comments, list) else [])
-        ],
-        "reviews": [
-            {
-                "id": r.get("id"),
-                "user": (r.get("user") or {}).get("login"),
-                "state": r.get("state"),
-                "submitted_at": r.get("submitted_at"),
-                "body": r.get("body") or "",
-            }
-            for r in (reviews if isinstance(reviews, list) else [])
-        ],
+        "issue_comments": issue_comments,
+        "review_comments": review_comments,
+        "reviews": reviews,
         "checks": checks,
         "ci_summary": ci_summary,
     }
+    if roadmap_data is not None:
+        bundle["roadmap"] = roadmap_data
+    if delta_data is not None:
+        bundle["delta"] = delta_data
+    return bundle
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Fetch GitHub PR diff, comments, risk tiers, and Buildkite/Actions CI baseline."
+        description="Fetch GitHub PR diff, comments, risk tiers, roadmap anchor, delta diff, and CI baseline."
     )
     parser.add_argument("target", help="PR URL, owner/repo#123, or PR number (with --repo)")
     parser.add_argument("--repo", help="Target repository (owner/repo) when target is a bare PR number")
@@ -195,6 +264,41 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--config", type=Path, default=None, help="Path to repo-profiles.json")
     parser.add_argument("--output", type=Path, default=None, help="Output JSON path")
     parser.add_argument("--max-diff-chars", type=int, default=100000, help="Max diff size in chars")
+    parser.add_argument(
+        "--roadmap",
+        action="append",
+        default=None,
+        help="Optional Roadmap/Spec anchor (local file, repo path, GitHub URL, or Issue ref); repeatable",
+    )
+    parser.add_argument(
+        "--max-roadmap-chars",
+        type=int,
+        default=None,
+        help=f"Hard char budget for Roadmap anchor (default from profile or {DEFAULT_MAX_ROADMAP_CHARS})",
+    )
+    parser.add_argument(
+        "--prev-report",
+        type=Path,
+        default=None,
+        help="Path to previous round DeepReview report for incremental Delta tracking",
+    )
+    parser.add_argument(
+        "--auto-prev",
+        action="store_true",
+        help="Auto-discover existing canonical report under reports/<owner>/<repo>/pr-<N>-review.md",
+    )
+    parser.add_argument(
+        "--reports-root",
+        type=Path,
+        default=None,
+        help="Repository root containing reports/ directory (used with --auto-prev)",
+    )
+    parser.add_argument(
+        "--max-delta-chars",
+        type=int,
+        default=DEFAULT_MAX_DELTA_CHARS,
+        help=f"Max incremental delta diff size in chars (default {DEFAULT_MAX_DELTA_CHARS})",
+    )
     parser.add_argument("--include-ci", action="store_true", help="Fetch CI checks for PR head commit")
     parser.add_argument(
         "--compare-base",
@@ -218,6 +322,12 @@ def main(argv: list[str] | None = None) -> int:
             base_commits=args.base_commits,
             max_diff_chars=args.max_diff_chars,
             force_rest=args.force_rest,
+            roadmap_refs=args.roadmap,
+            max_roadmap_chars=args.max_roadmap_chars,
+            prev_report=args.prev_report,
+            auto_prev=args.auto_prev,
+            reports_root=args.reports_root,
+            max_delta_chars=args.max_delta_chars,
         )
     except Exception as exc:
         print(f"Error: {exc}", file=sys.stderr)
@@ -237,10 +347,25 @@ def main(argv: list[str] | None = None) -> int:
             f"(to_look_at={len(ci['to_look_at'])}, likely_unrelated={len(ci['likely_unrelated'])}, "
             f"running={ci['running_count']}, pass={ci['passed']})"
         )
+    roadmap = data.get("roadmap")
+    rm_line = (
+        f" | roadmap={roadmap['roadmap_ref']} ({roadmap['roadmap_hash']}"
+        f"{', truncated' if roadmap['truncated'] else ''})"
+        if roadmap
+        else ""
+    )
+    delta = data.get("delta")
+    delta_line = (
+        f" | delta=r{delta['review_round']}/{delta['delta_mode']} "
+        f"(open_prev={len(delta['open_finding_ids'])})"
+        if delta
+        else ""
+    )
     print(f"OK {repo}#{pr_number}: {pr_meta['title']}")
     print(
         f"   head={str(pr_meta['head']['sha'])[:12]} | +{pr_meta['additions']} -{pr_meta['deletions']} "
-        f"({len(data['files'])} files) | domains={','.join(data['profile']['resolved_domains'])}{ci_line}"
+        f"({len(data['files'])} files) | domains={','.join(data['profile']['resolved_domains'])}"
+        f"{ci_line}{rm_line}{delta_line}"
     )
     print(f"   Saved to: {out_path}")
     return 0
@@ -250,11 +375,18 @@ __all__ = [
     "API_ROOT",
     "API_VERSION",
     "CHECK_OK_CONCLUSIONS",
+    "DEFAULT_MAX_DELTA_CHARS",
+    "DEFAULT_MAX_ROADMAP_CHARS",
+    "GitHubAPIError",
     "GitHubClient",
     "LOCKFILE_PATTERNS",
     "STATUS_MAP",
+    "build_delta_context",
     "classify_backbone_tier",
+    "compute_roadmap_hash",
     "deduplicate_checks",
+    "discover_previous_report",
+    "extract_roadmap_refs_from_pr_body",
     "fetch_base_baseline",
     "fetch_commit_checks",
     "fetch_pr_bundle",
@@ -267,10 +399,14 @@ __all__ = [
     "match_glob",
     "normalize_check",
     "parse_pr_target",
+    "parse_previous_report",
+    "parse_section7_findings",
     "resolve_repo_profile",
+    "resolve_roadmap_context",
     "select_ci_checks",
     "smart_truncate_diff",
     "summarize_ci",
+    "trim_roadmap_content",
 ]
 
 if __name__ == "__main__":

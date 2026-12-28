@@ -55,6 +55,17 @@ def load_repo_config(config_path: Path | None) -> dict[str, Any]:
             }
         },
         "repositories": {},
+        "default_max_roadmap_chars": 14000,
+        "default_rlcr": {
+            "verify_commands": [],
+            "reviewer_provider": "openai",
+            "reviewer_model": None,
+            "critic_provider": "none",
+            "critic_model": None,
+            "critic_policy": "auto",
+            "max_rounds": 3,
+            "needs_work_policy": "pragmatic",
+        },
         "default_backbone_files": {"tier1": [], "tier2": [], "tier3": []},
     }
 
@@ -68,6 +79,22 @@ def resolve_repo_profile(config: dict[str, Any], repo: str) -> dict[str, Any]:
     profile.update({k: v for k, v in repo_cfg.items() if k != "extends"})
     profile.setdefault("domains", [])
     profile.setdefault("backbone_files", config.get("default_backbone_files", {}))
+    profile.setdefault("roadmap_paths", [])
+    profile.setdefault("max_roadmap_chars", config.get("default_max_roadmap_chars", 14000))
+
+    default_rlcr = dict(config.get("default_rlcr") or {})
+    default_rlcr.setdefault("verify_commands", [])
+    default_rlcr.setdefault("reviewer_provider", "openai")
+    default_rlcr.setdefault("reviewer_model", None)
+    default_rlcr.setdefault("critic_provider", "none")
+    default_rlcr.setdefault("critic_model", None)
+    default_rlcr.setdefault("critic_policy", "auto")
+    default_rlcr.setdefault("max_rounds", 3)
+    default_rlcr.setdefault("needs_work_policy", "pragmatic")
+    merged_rlcr = dict(default_rlcr)
+    if isinstance(repo_cfg.get("rlcr"), dict):
+        merged_rlcr.update(repo_cfg["rlcr"])
+    profile["rlcr"] = merged_rlcr
     return profile
 
 

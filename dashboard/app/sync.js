@@ -194,6 +194,7 @@ export function findReviewForPR(pr) {
     return {
       status: "ready",
       sourceLabel: item.sourceLabel,
+      path: `reports/${pr.repo}/pr-${pr.number}-review.md`,
       url: item.url,
       raw: item.raw,
       review: item.parsed,
@@ -215,6 +216,7 @@ export function findReviewForPR(pr) {
       return {
         status: doc.status,
         sourceLabel: source.label,
+        path: file.path,
         url: file.url,
         sha: file.sha,
         raw: doc.raw,
