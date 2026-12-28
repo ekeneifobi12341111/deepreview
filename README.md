@@ -34,11 +34,14 @@ deepreview/
 │   └── repo-profiles.json          # 仓库 CI 预设 (Buildkite / Actions)、领域规则路由与 Tier 1/2/3 高危文件分级
 ├── dashboard/                      # 纯静态 PR 看板（直接部署到 GitHub Pages）
 │   ├── index.html                  # 入口页面 + 防闪烁主题脚本
-│   ├── styles.css                  # 10 套 GitHub 外观主题与响应式分栏样式
-│   ├── core.js                     # 纯函数核心逻辑（CI 归一化、Flaky 归因、PR 分类、Front Matter/§9/§10 解析）
+│   ├── styles.css                  # 样式入口（按层叠顺序导入 styles/*.css）
+│   ├── styles/                     # 模块化样式（主题、基础控件、顶栏、看板、详情、弹窗、提示与响应式）
+│   ├── core.js                     # 纯函数核心逻辑 barrel 出口
+│   ├── core/                       # 核心纯函数模块（constants / repos / ci / reviews / markdown）
 │   ├── github.js                   # GitHub GraphQL & REST 客户端
-│   ├── demo.js                     # 无需 Token 即可体验的演示模式数据集
-│   └── app.js                      # 看板交互、拖拽分组、3 秒撤销队列、快捷键与 Mermaid 懒加载
+│   ├── demo.js                     # 无需 Token 即可体验的演示模式数据集（报告样本位于 demo/reports.js）
+│   ├── app.js                      # 应用入口与根渲染器
+│   └── app/                        # 模块化交互层（state / sync / board / actions / views / modals / shortcuts）
 ├── skills/deepreview/              # 本地 AI Review Skill 与命令行脚本
 │   ├── SKILL.md                    # 10 步 AI-Native Review 流程规范
 │   ├── references/
@@ -46,7 +49,8 @@ deepreview/
 │   │   ├── example-report.md           # 完整报告样例
 │   │   └── domains/                    # 可插拔领域规则包（backend-api / frontend-web / systems-ml-infra）
 │   └── scripts/
-│       ├── fetch_pr_data.py        # 零依赖 PR + Buildkite/Actions CI 基线拉取器
+│       ├── fetch_pr_data.py        # 零依赖 PR + Buildkite/Actions CI 基线拉取器 CLI 入口
+│       ├── pr_data/                # 拉取器内部模块（config / ci / diff / github_client）
 │       ├── validate_report.py      # 报告 Front Matter / 结论一致性 / §10 字数校验器
 │       ├── publish_report.py       # 校验并归档/提交/推送到 reports/ 目录
 │       ├── run_ci_review.py        # 云端/无头多模型（Anthropic / OpenAI / Gemini）评审执行器

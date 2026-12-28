@@ -1,0 +1,212 @@
+/* DeepReview PR Dashboard — 10 GitHub-inspired themes (no purple-on-dark)
+   Typography: IBM Plex Sans + Noto Sans SC fallback (UI), IBM Plex Mono (SHAs, jobs, commands) */
+
+:root {
+  --bg: #eef2ef;
+  --surface: #fbfcfb;
+  --surface-soft: #f2f5f3;
+  --surface-hover: #e7ede9;
+  --line: #d6ded8;
+  --line-strong: #b6c2ba;
+  --text: #151c17;
+  --muted: #516056;
+  --quiet: #69786e;
+
+  --accent: #0c855e;
+  --accent-hover: #0a6e4d;
+  --accent-soft: rgba(12, 133, 94, 0.11);
+  --on-accent: #ffffff;
+
+  --good: #167942;
+  --good-soft: rgba(22, 121, 66, 0.12);
+  --bad: #c92a2a;
+  --bad-soft: rgba(201, 42, 42, 0.11);
+  --warn: #a15c07;
+  --warn-soft: rgba(161, 92, 7, 0.12);
+  --running: #0b69b5;
+  --running-soft: rgba(11, 105, 181, 0.11);
+  --neutral-tone: #4b5d6b;
+  --neutral-soft: rgba(75, 93, 107, 0.11);
+  --merged: #0e7490;
+  --merged-soft: rgba(14, 116, 144, 0.12);
+  --follow: #be3455;
+  --unread: #0969da;
+  --focus: #0b69b5;
+
+  --shadow-sm: 0 1px 2px rgba(15, 23, 18, 0.06);
+  --shadow-md: 0 12px 32px rgba(15, 23, 18, 0.14);
+  --shadow-lg: 0 24px 56px rgba(15, 23, 18, 0.22);
+  --radius-sm: 5px;
+  --radius: 8px;
+  --radius-lg: 12px;
+
+  --font-ui: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+
+/* ── Dark default (Emerald / Cyan / Amber / Coral — zero purple-on-dark) ── */
+:root[data-theme^="dark"] {
+  --bg: #0c100e;
+  --surface: #131916;
+  --surface-soft: #1a221e;
+  --surface-hover: #212c27;
+  --line: #27332d;
+  --line-strong: #394a41;
+  --text: #e6eee9;
+  --muted: #9eb0a5;
+  --quiet: #74877b;
+
+  --accent: #2ec28b;
+  --accent-hover: #42d49e;
+  --accent-soft: rgba(46, 194, 139, 0.14);
+  --on-accent: #05160f;
+
+  --good: #3fb96c;
+  --good-soft: rgba(63, 185, 108, 0.15);
+  --bad: #f2645a;
+  --bad-soft: rgba(242, 100, 90, 0.16);
+  --warn: #e5a336;
+  --warn-soft: rgba(229, 163, 54, 0.16);
+  --running: #56b3f5;
+  --running-soft: rgba(86, 179, 245, 0.15);
+  --neutral-tone: #94a8b8;
+  --neutral-soft: rgba(148, 168, 184, 0.14);
+  --merged: #38bdf8;
+  --merged-soft: rgba(56, 189, 248, 0.15);
+  --follow: #f28482;
+  --unread: #56b3f5;
+  --focus: #56b3f5;
+
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-md: 0 16px 36px rgba(0, 0, 0, 0.52);
+  --shadow-lg: 0 28px 64px rgba(0, 0, 0, 0.68);
+}
+
+/* ── Dark dimmed (Soft dark) ── */
+:root[data-theme="dark-dimmed"] {
+  --bg: #1c2128;
+  --surface: #22272e;
+  --surface-soft: #2b313a;
+  --surface-hover: #323943;
+  --line: #373e47;
+  --line-strong: #4a535f;
+  --text: #cdd9e5;
+  --muted: #909dab;
+  --quiet: #768390;
+
+  --accent: #4ac26b;
+  --accent-hover: #5fd17e;
+  --accent-soft: rgba(74, 194, 107, 0.15);
+  --on-accent: #131a15;
+
+  --good: #57ab5a;
+  --bad: #e5534b;
+  --warn: #d29922;
+  --running: #539bf5;
+  --merged: #39c5cf;
+  --follow: #ec775c;
+  --unread: #539bf5;
+}
+
+/* ── Dark high contrast ── */
+:root[data-theme="dark-high-contrast"] {
+  --bg: #010409;
+  --surface: #0a0c10;
+  --surface-soft: #161b22;
+  --surface-hover: #1f2630;
+  --line: #7a828e;
+  --line-strong: #a8b1bd;
+  --text: #f0f3f6;
+  --muted: #d0d7de;
+  --quiet: #b1bac4;
+
+  --accent: #26cd4d;
+  --accent-hover: #4ae168;
+  --accent-soft: rgba(38, 205, 77, 0.22);
+  --on-accent: #010409;
+
+  --good: #26cd4d;
+  --bad: #ff6a69;
+  --warn: #f0b72f;
+  --running: #71b7ff;
+  --merged: #56d4dd;
+  --follow: #ff9492;
+  --focus: #71b7ff;
+}
+
+/* ── Dark colorblind (Protanopia & Deuteranopia: pass=blue, fail=orange) ── */
+:root[data-theme="dark-colorblind"] {
+  --accent: #58a6ff;
+  --accent-hover: #79c0ff;
+  --accent-soft: rgba(88, 166, 255, 0.16);
+  --on-accent: #061322;
+  --good: #58a6ff;
+  --good-soft: rgba(88, 166, 255, 0.16);
+  --bad: #f0883e;
+  --bad-soft: rgba(240, 136, 62, 0.18);
+  --warn: #e3b341;
+  --running: #39c5cf;
+  --merged: #79c0ff;
+  --focus: #79c0ff;
+}
+
+/* ── Dark tritanopia (pass=cyan/blue, fail=coral red) ── */
+:root[data-theme="dark-tritanopia"] {
+  --accent: #58a6ff;
+  --accent-hover: #79c0ff;
+  --accent-soft: rgba(88, 166, 255, 0.16);
+  --on-accent: #061322;
+  --good: #58a6ff;
+  --good-soft: rgba(88, 166, 255, 0.16);
+  --bad: #ff7b72;
+  --bad-soft: rgba(255, 123, 114, 0.17);
+  --warn: #f0883e;
+  --running: #39c5cf;
+  --merged: #79c0ff;
+}
+
+/* ── Light high contrast ── */
+:root[data-theme="light-high-contrast"] {
+  --bg: #ffffff;
+  --surface: #ffffff;
+  --surface-soft: #f3f5f7;
+  --surface-hover: #e7ecf0;
+  --line: #20252c;
+  --line-strong: #0e1116;
+  --text: #0e1116;
+  --muted: #24292f;
+  --quiet: #424a53;
+  --accent: #055d20;
+  --accent-hover: #034517;
+  --accent-soft: rgba(5, 93, 32, 0.14);
+  --good: #055d20;
+  --bad: #a0111f;
+  --warn: #744500;
+  --running: #0349b4;
+  --merged: #0e5a70;
+}
+
+/* ── Light colorblind (Protanopia & Deuteranopia) ── */
+:root[data-theme="light-colorblind"] {
+  --accent: #0969da;
+  --accent-hover: #0550ae;
+  --accent-soft: rgba(9, 105, 218, 0.12);
+  --good: #0969da;
+  --good-soft: rgba(9, 105, 218, 0.12);
+  --bad: #bc4c00;
+  --bad-soft: rgba(188, 76, 0, 0.12);
+  --warn: #9a6700;
+  --running: #0e7490;
+}
+
+/* ── Light tritanopia ── */
+:root[data-theme="light-tritanopia"] {
+  --accent: #0969da;
+  --accent-hover: #0550ae;
+  --accent-soft: rgba(9, 105, 218, 0.12);
+  --good: #0969da;
+  --good-soft: rgba(9, 105, 218, 0.12);
+  --bad: #cf222e;
+  --warn: #bc4c00;
+  --running: #0e7490;
+}
