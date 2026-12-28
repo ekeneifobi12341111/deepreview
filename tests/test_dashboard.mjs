@@ -7,6 +7,8 @@ import { fileURLToPath } from "node:url";
 import {
   checkReviewStaleness,
   classifyPR,
+  isValidRepoName,
+  mergeRepoOptions,
   normalizeChecks,
   parseRefs,
   parseReview,
@@ -146,4 +148,34 @@ test("resolveProfile merges custom overrides cleanly and renderLocalMarkdown esc
   assert.ok(!html.includes("<script>"));
   assert.ok(html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
   assert.ok(html.includes('<pre class="mermaid-src">flowchart TD'));
+});
+
+test("isValidRepoName and mergeRepoOptions deduplicate and preserve priority order with metadata", () => {
+  assert.equal(isValidRepoName("vllm-project/vllm"), true);
+  assert.equal(isValidRepoName("invalid-repo"), false);
+  assert.equal(isValidRepoName("a/b/c"), false);
+
+  const merged = mergeRepoOptions({
+    currentRepo: "Example/Demo-Repo",
+    recentRepos: ["vllm-project/vllm", "example/demo-repo"],
+    pinnedRepos: ["example/billing-service"],
+    userRepos: [
+      { fullName: "example/demo-repo", isPrivate: true, description: "Demo desc" },
+      { fullName: "org/new-repo", isPrivate: false, description: "New" },
+    ],
+    searchResults: [{ fullName: "org/new-repo" }, { fullName: "search/hit", description: "Found" }],
+  });
+
+  assert.deepEqual(
+    merged.map((r) => [r.fullName, r.source]),
+    [
+      ["example/demo-repo", "current"],
+      ["vllm-project/vllm", "recent"],
+      ["example/billing-service", "pinned"],
+      ["org/new-repo", "account"],
+      ["search/hit", "search"],
+    ]
+  );
+  assert.equal(merged[0].isPrivate, true);
+  assert.equal(merged[0].description, "Demo desc");
 });

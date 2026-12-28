@@ -285,6 +285,33 @@ export class GitHubApi {
     return (data.search?.nodes || []).filter((n) => n && n.number);
   }
 
+  async listAccessibleRepos() {
+    const batch = await this.rest(
+      "GET",
+      "/user/repos?sort=pushed&direction=desc&per_page=100&affiliation=owner,collaborator,organization_member"
+    );
+    return (Array.isArray(batch) ? batch : []).map((r) => ({
+      fullName: r.full_name,
+      isPrivate: Boolean(r.private),
+      description: r.description || "",
+      pushedAt: r.pushed_at || "",
+      defaultBranch: r.default_branch || "main",
+    }));
+  }
+
+  async searchRepos(query) {
+    const q = encodeURIComponent(String(query || "").trim());
+    if (!q) return [];
+    const data = await this.rest("GET", `/search/repositories?q=${q}&per_page=15`);
+    return (data?.items || []).map((r) => ({
+      fullName: r.full_name,
+      isPrivate: Boolean(r.private),
+      description: r.description || "",
+      pushedAt: r.pushed_at || "",
+      defaultBranch: r.default_branch || "main",
+    }));
+  }
+
   async loadLabels(repo) {
     const items = [];
     for (let page = 1; page <= 4; page += 1) {

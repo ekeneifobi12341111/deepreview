@@ -7,6 +7,8 @@ import {
   DEFAULT_REPO,
   DEFAULT_REVIEW_SOURCES,
   formatReviewSourcesText,
+  isValidRepoName,
+  mergeRepoOptions,
   parseRefs,
   parseReview,
   parseReviewSourcesText,
@@ -30,6 +32,7 @@ import { GitHubApi } from "./github.js";
 const MERMAID_URL = "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";
 const BASELINE_TTL_MS = 10 * 60 * 1000;
 const REVIEW_INDEX_TTL_MS = 10 * 60 * 1000;
+const REPOS_TTL_MS = 10 * 60 * 1000;
 const LABELS_TTL_MS = 24 * 60 * 60 * 1000;
 const ACTION_DELAY_MS = 3000;
 const RATE_FLOOR = 150;
@@ -97,6 +100,7 @@ const state = {
   prefs: {
     interval: 60,
     defaultRepo: DEFAULT_REPO,
+    recentRepos: [],
     defaultPreset: "buildkite-default",
     boardWidth: 500,
     following: [],
@@ -112,6 +116,10 @@ const state = {
   reviewIndex: new Map(), // indexKey -> {at, files: Map<number, {path, sha, url}>, error}
   reviewDocs: new Map(), // sha -> {status, review, raw, error, renderedHtml}
   demoReports: new Map(), // pinKey -> {sourceLabel, url, raw, parsed}
+  userRepos: [],
+  reposLoading: false,
+  reposLoadedAt: 0,
+  reposError: "",
 
   cursor: null,
   filter: "all",
@@ -176,6 +184,7 @@ function loadUserState() {
   state.prefs = {
     interval: [30, 60, 120, 300].includes(savedPrefs.interval) ? savedPrefs.interval : 60,
     defaultRepo: savedPrefs.defaultRepo || DEFAULT_REPO,
+    recentRepos: Array.isArray(savedPrefs.recentRepos) ? savedPrefs.recentRepos.filter(isValidRepoName) : [],
     defaultPreset: PROFILE_PRESETS[savedPrefs.defaultPreset] ? savedPrefs.defaultPreset : "buildkite-default",
     boardWidth: Number(savedPrefs.boardWidth) || 500,
     following: Array.isArray(savedPrefs.following) ? savedPrefs.following : [],
@@ -200,6 +209,69 @@ function saveUserState() {
   if (state.mode !== "live") return;
   store.set(scopedKey("prefs"), state.prefs);
   store.set(scopedKey("board"), state.board);
+}
+
+function getMergedRepoOptions(searchResults = []) {
+  return mergeRepoOptions({
+    currentRepo: state.prefs.defaultRepo,
+    recentRepos: state.prefs.recentRepos,
+    pinnedRepos: state.board.pins.map((p) => p.repo),
+    userRepos: state.userRepos,
+    searchResults,
+  });
+}
+
+async function ensureUserReposLoaded(force = false) {
+  if (state.mode !== "live") return;
+  if (state.reposLoading) return;
+  if (!force && state.reposLoadedAt && Date.now() - state.reposLoadedAt < REPOS_TTL_MS) return;
+  state.reposLoading = true;
+  state.reposError = "";
+  scheduleRender();
+  try {
+    state.userRepos = await api.listAccessibleRepos();
+    state.reposLoadedAt = Date.now();
+  } catch (err) {
+    state.reposError = err.message;
+  } finally {
+    state.reposLoading = false;
+    scheduleRender();
+  }
+}
+
+function setDefaultRepo(repo, { silent = false } = {}) {
+  const clean = String(repo || "").trim();
+  if (!isValidRepoName(clean)) {
+    pushToast("仓库格式应为 owner/repo", "warn");
+    return false;
+  }
+  const prev = state.prefs.defaultRepo;
+  state.prefs.defaultRepo = clean;
+  state.prefs.recentRepos = [clean, ...(state.prefs.recentRepos || []).filter((r) => r.toLowerCase() !== clean.toLowerCase())].slice(0, 12);
+  saveUserState();
+  if (!silent && prev !== clean) {
+    pushToast(`默认仓库已切换为 ${clean}`, "info", null, 2600);
+  }
+  scheduleRender();
+  return true;
+}
+
+function openRepoPicker({ title = "选择默认仓库", currentValue = null, onSelect = null } = {}) {
+  ensureUserReposLoaded(false);
+  openModal({
+    type: "repo-picker",
+    title,
+    currentValue: currentValue || state.prefs.defaultRepo,
+    query: "",
+    searchResults: [],
+    searching: false,
+    onSelect:
+      onSelect ||
+      ((repo) => {
+        setDefaultRepo(repo);
+        closeModal();
+      }),
+  });
 }
 
 /* ── Toast & 3-Second Undo Queue ───────────────────────────────────────── */
@@ -285,6 +357,7 @@ async function signInWithToken(token, remember) {
     loadUserState();
     startPolling();
     refreshAll({ force: true });
+    ensureUserReposLoaded(true);
   } catch (err) {
     state.token = "";
     state.authError = `验证失败：${err.message}`;
@@ -301,6 +374,7 @@ function enterDemoMode() {
   state.prefs = {
     ...state.prefs,
     defaultRepo: bundle.defaultRepo,
+    recentRepos: [bundle.defaultRepo, "vllm-project/vllm"],
     defaultPreset: "buildkite-default",
     following: bundle.following,
     reviewSources: DEFAULT_REVIEW_SOURCES,
@@ -309,13 +383,16 @@ function enterDemoMode() {
   state.data = bundle.data;
   state.baselines = bundle.baselines;
   state.demoReports = bundle.demoReports;
+  state.userRepos = bundle.repos || [];
+  state.reposLoadedAt = Date.now();
+  state.reposError = "";
   state.labels.set(bundle.defaultRepo, { at: Date.now(), items: bundle.labels });
   state.cursor = bundle.pins[0]?.key || null;
   state.rate = { remaining: 4982, limit: 5000, reset: Date.now() + 3600000 };
   state.lastSync = Date.now();
   state.modal = null;
   scheduleRender();
-  pushToast("已进入演示模式：所有看板操作、拖拽、主题切换与 AI 报告均可直接体验。", "info", null, 4500);
+  pushToast("已进入演示模式：所有看板操作、仓库切换、主题切换与 AI 报告均可直接体验。", "info", null, 4500);
 }
 
 function signOut(reason = "") {
@@ -331,6 +408,9 @@ function signOut(reason = "") {
   state.reviewIndex.clear();
   state.reviewDocs.clear();
   state.demoReports.clear();
+  state.userRepos = [];
+  state.reposLoadedAt = 0;
+  state.reposError = "";
   localStorage.removeItem(STORAGE_KEYS.token);
   sessionStorage.removeItem(STORAGE_KEYS.sessionToken);
   scheduleRender();
@@ -1009,13 +1089,35 @@ function renderTopbar() {
         el("h1", { class: "topbar-title", text: "DeepReview" }),
       ]),
       state.mode === "demo" ? el("span", { class: "demo-chip", text: "DEMO" }) : null,
-      el("span", { class: "repo-pill", title: `默认仓库：${state.prefs.defaultRepo}`, text: state.prefs.defaultRepo }),
+      el(
+        "button",
+        {
+          id: "btn-repo-switcher",
+          class: "repo-switcher-btn",
+          title: `当前默认仓库：${state.prefs.defaultRepo}（点击切换，快捷键 o）`,
+          onClick: () => openRepoPicker(),
+        },
+        [
+          el("span", { class: "repo-switcher-name", text: state.prefs.defaultRepo }),
+          el("span", { class: "repo-switcher-caret", text: "▾" }),
+        ]
+      ),
       el("button", {
         id: "btn-add-pr",
         class: "btn btn-primary btn-sm",
         text: "+ 添加 PR",
         title: "快捷键 a",
-        onClick: () => openModal({ type: "add-pr", tab: "review-requested", search: "", results: [], loading: false }),
+        onClick: () => {
+          ensureUserReposLoaded(false);
+          openModal({
+            type: "add-pr",
+            tab: "review-requested",
+            targetRepo: state.prefs.defaultRepo,
+            search: "",
+            results: [],
+            loading: false,
+          });
+        },
       }),
       el("button", {
         id: "btn-refresh-all",
@@ -1833,23 +1935,195 @@ function renderModal() {
     return backdrop;
   }
 
+  if (m.type === "repo-picker") {
+    const queryRaw = m.query || "";
+    const queryLower = queryRaw.trim().toLowerCase();
+    const allOptions = getMergedRepoOptions(m.searchResults);
+    const filtered = queryLower
+      ? allOptions.filter(
+          (item) =>
+            item.fullName.toLowerCase().includes(queryLower) ||
+            (item.description || "").toLowerCase().includes(queryLower)
+        )
+      : allOptions;
+
+    const exactMatch = filtered.some((item) => item.fullName.toLowerCase() === queryLower);
+    const canDirectSelect = isValidRepoName(queryRaw.trim()) && !exactMatch;
+
+    const sourceLabelMap = {
+      current: "当前默认",
+      recent: "最近使用",
+      pinned: "看板中",
+      account: "我的仓库",
+      search: "GitHub 搜索",
+    };
+
+    const runRemoteRepoSearch = async () => {
+      const q = (m.query || "").trim();
+      if (!q) return;
+      if (state.mode !== "live") {
+        if (isValidRepoName(q)) {
+          m.onSelect(q);
+        } else {
+          pushToast("演示模式已按关键词过滤内置仓库；也可直接输入 owner/repo 选用", "info", null, 2800);
+        }
+        return;
+      }
+      m.searching = true;
+      scheduleRender();
+      try {
+        m.searchResults = await api.searchRepos(q);
+        if (!m.searchResults.length && isValidRepoName(q)) {
+          pushToast(`未在公开搜索中找到 ${q}，可直接点击上方“直接选用”`, "info", null, 3000);
+        }
+      } catch (err) {
+        pushToast(`仓库搜索失败：${err.message}`, "error");
+      } finally {
+        m.searching = false;
+        scheduleRender();
+      }
+    };
+
+    backdrop.append(
+      el("div", { class: "modal-panel" }, [
+        el("div", { class: "modal-head" }, [
+          el("h2", { text: m.title || "选择默认仓库" }),
+          el("div", { class: "chip-list" }, [
+            state.mode === "live"
+              ? el("button", {
+                  class: "btn btn-xs",
+                  disabled: state.reposLoading,
+                  text: state.reposLoading ? "拉取中…" : "刷新我的仓库",
+                  onClick: () => ensureUserReposLoaded(true),
+                })
+              : null,
+            el("button", { class: "btn btn-sm", text: "关闭", onClick: closeModal }),
+          ]),
+        ]),
+        el("div", { class: "modal-body" }, [
+          el(
+            "form",
+            {
+              style: "display: flex; gap: 8px",
+              onSubmit: (e) => {
+                e.preventDefault();
+                runRemoteRepoSearch();
+              },
+            },
+            [
+              el("input", {
+                id: "repo-picker-input",
+                class: "input mono",
+                type: "search",
+                placeholder: "筛选我的仓库，或输入 owner/repo、关键词搜索 GitHub…",
+                value: queryRaw,
+                autofocus: true,
+                onInput: (e) => {
+                  m.query = e.target.value;
+                  scheduleRender();
+                },
+              }),
+              el("button", {
+                type: "submit",
+                class: "btn btn-primary",
+                disabled: m.searching,
+                text: m.searching ? "搜索中…" : "搜索 GitHub",
+              }),
+            ]
+          ),
+          state.reposError
+            ? el("div", {
+                class: "error-banner",
+                style: "margin-top: 10px; margin-bottom: 0",
+                text: `拉取账号仓库失败：${state.reposError}（仍可手动输入或搜索任意 owner/repo）`,
+              })
+            : null,
+          el("div", { class: "repo-picker-list" }, [
+            canDirectSelect
+              ? el(
+                  "button",
+                  {
+                    type: "button",
+                    class: "repo-option",
+                    onClick: () => m.onSelect(queryRaw.trim()),
+                  },
+                  [
+                    el("div", { class: "repo-option-main" }, [
+                      el("div", { class: "repo-option-head" }, [
+                        el("span", { class: "repo-option-name", text: queryRaw.trim() }),
+                        el("span", { class: "repo-badge current", text: "直接选用" }),
+                      ]),
+                      el("div", { class: "repo-option-desc", text: "直接将此仓库设为目标仓库（支持任意公开或有权限的私有仓库）" }),
+                    ]),
+                    el("span", { class: "btn btn-xs btn-primary", text: "选择" }),
+                  ]
+                )
+              : null,
+            state.reposLoading && !filtered.length
+              ? el("div", { class: "muted small", style: "padding: 12px 4px", text: "正在拉取你账号可访问的 GitHub 仓库…" })
+              : null,
+            ...filtered.map((item) => {
+              const isCurrent = item.fullName.toLowerCase() === String(m.currentValue || "").toLowerCase();
+              return el(
+                "button",
+                {
+                  type: "button",
+                  class: `repo-option${isCurrent ? " active" : ""}`,
+                  dataset: { repoFullName: item.fullName },
+                  onClick: () => m.onSelect(item.fullName),
+                },
+                [
+                  el("div", { class: "repo-option-main" }, [
+                    el("div", { class: "repo-option-head" }, [
+                      el("span", { class: "repo-option-name", text: item.fullName }),
+                      isCurrent
+                        ? el("span", { class: "repo-badge current", text: "✓ 当前默认" })
+                        : el("span", { class: "repo-badge", text: sourceLabelMap[item.source] || item.source }),
+                      item.isPrivate ? el("span", { class: "repo-badge", text: "Private" }) : null,
+                    ]),
+                    item.description ? el("div", { class: "repo-option-desc", text: item.description }) : null,
+                  ]),
+                  el("span", { class: "muted small mono", text: item.pushedAt ? ago(item.pushedAt) : "" }),
+                ]
+              );
+            }),
+            !state.reposLoading && !filtered.length && !canDirectSelect
+              ? el("div", {
+                  class: "muted small",
+                  style: "padding: 12px 4px",
+                  text: "未匹配到本地仓库列表，请点击「搜索 GitHub」或输入完整的 owner/repo。",
+                })
+              : null,
+          ]),
+        ]),
+      ])
+    );
+    return backdrop;
+  }
+
   if (m.type === "add-pr") {
     let inputVal = m.search || "";
+    const targetRepo = m.targetRepo || state.prefs.defaultRepo;
+    const repoChoices = getMergedRepoOptions();
+    if (!repoChoices.some((r) => r.fullName.toLowerCase() === targetRepo.toLowerCase())) {
+      repoChoices.unshift({ fullName: targetRepo, source: "current" });
+    }
+
     const runSearch = async () => {
-      const parsed = parseRefs(inputVal, state.prefs.defaultRepo);
+      const parsed = parseRefs(inputVal, targetRepo);
       if (parsed) {
         pinPRs(parsed);
         closeModal();
         return;
       }
       if (state.mode !== "live") {
-        pushToast("演示模式下请输入 PR 编号（如 120）或 owner/repo#120 直接添加", "info");
+        pushToast(`演示模式下请输入 PR 编号（如 120，将归属 ${targetRepo}）或粘贴 owner/repo#120`, "info");
         return;
       }
       m.loading = true;
       scheduleRender();
       try {
-        const repoPart = `repo:${state.prefs.defaultRepo}`;
+        const repoPart = `repo:${targetRepo}`;
         let extra = "";
         if (inputVal.startsWith("@")) extra = `author:${inputVal.slice(1)}`;
         else if (inputVal.trim()) extra = inputVal.trim();
@@ -1881,6 +2155,47 @@ function renderModal() {
           el("button", { class: "btn btn-sm", text: "关闭", onClick: closeModal }),
         ]),
         el("div", { class: "modal-body" }, [
+          el("div", { class: "add-pr-repo-bar" }, [
+            el("label", { for: "add-pr-repo-select", text: "目标仓库" }),
+            el(
+              "select",
+              {
+                id: "add-pr-repo-select",
+                class: "select",
+                onChange: (e) => {
+                  m.targetRepo = e.target.value;
+                  m.results = [];
+                  scheduleRender();
+                },
+              },
+              repoChoices.map((r) =>
+                el("option", { value: r.fullName, text: r.fullName, selected: r.fullName === targetRepo })
+              )
+            ),
+            targetRepo !== state.prefs.defaultRepo
+              ? el("button", {
+                  type: "button",
+                  class: "btn btn-xs",
+                  text: "设为默认",
+                  onClick: () => setDefaultRepo(targetRepo),
+                })
+              : null,
+            el("button", {
+              type: "button",
+              class: "btn btn-xs",
+              text: "搜索仓库…",
+              onClick: () =>
+                openRepoPicker({
+                  title: "选择要添加 PR 的仓库",
+                  currentValue: targetRepo,
+                  onSelect: (picked) => {
+                    m.targetRepo = picked;
+                    m.results = [];
+                    openModal(m);
+                  },
+                }),
+            }),
+          ]),
           el(
             "form",
             {
@@ -1894,7 +2209,7 @@ function renderModal() {
             [
               el("input", {
                 class: "input",
-                placeholder: "粘贴 PR 链接 / owner/repo#123 / #123 或输入关键词、@author 搜索…",
+                placeholder: `粘贴 PR 链接 / #123（归属 ${targetRepo}）或输入关键词、@author 搜索…`,
                 value: inputVal,
                 autofocus: true,
                 onInput: (e) => {
@@ -2187,12 +2502,18 @@ function renderModal() {
   }
 
   if (m.type === "settings") {
-    let defaultRepo = state.prefs.defaultRepo;
-    let interval = state.prefs.interval;
-    let defaultPreset = state.prefs.defaultPreset;
-    let followingText = state.prefs.following.join(", ");
-    let sourcesText = formatReviewSourcesText(state.prefs.reviewSources);
-    let profilesJson = JSON.stringify(state.prefs.customProfiles || {}, null, 2);
+    ensureUserReposLoaded(false);
+    m.draft ||= {
+      defaultRepo: state.prefs.defaultRepo,
+      interval: state.prefs.interval,
+      defaultPreset: state.prefs.defaultPreset,
+      followingText: state.prefs.following.join(", "),
+      sourcesText: formatReviewSourcesText(state.prefs.reviewSources),
+      profilesJson: JSON.stringify(state.prefs.customProfiles || {}, null, 2),
+    };
+    const draft = m.draft;
+    const repoOptions = getMergedRepoOptions();
+    const quickRepos = repoOptions.slice(0, 6);
 
     const exportBoard = () => {
       const blob = new Blob(
@@ -2235,14 +2556,56 @@ function renderModal() {
         ]),
         el("div", { class: "modal-body" }, [
           el("div", { class: "field" }, [
-            el("label", { text: "默认目标仓库 (owner/repo)" }),
-            el("input", {
-              class: "input mono",
-              value: defaultRepo,
-              onInput: (e) => {
-                defaultRepo = e.target.value.trim();
-              },
-            }),
+            el("label", { for: "settings-default-repo", text: "默认目标仓库 (owner/repo)" }),
+            el("div", { class: "repo-combo-row" }, [
+              el("input", {
+                id: "settings-default-repo",
+                class: "input mono",
+                list: "settings-repo-datalist",
+                value: draft.defaultRepo,
+                placeholder: "选择或输入 owner/repo",
+                onInput: (e) => {
+                  draft.defaultRepo = e.target.value.trim();
+                },
+              }),
+              el(
+                "datalist",
+                { id: "settings-repo-datalist" },
+                repoOptions.map((r) => el("option", { value: r.fullName }))
+              ),
+              el("button", {
+                id: "btn-settings-pick-repo",
+                type: "button",
+                class: "btn btn-sm",
+                text: "点选仓库…",
+                onClick: () =>
+                  openRepoPicker({
+                    title: "选择默认目标仓库",
+                    currentValue: draft.defaultRepo,
+                    onSelect: (picked) => {
+                      draft.defaultRepo = picked;
+                      openModal(m);
+                    },
+                  }),
+              }),
+            ]),
+            quickRepos.length
+              ? el(
+                  "div",
+                  { class: "chip-list", style: "margin-top: 6px" },
+                  quickRepos.map((r) =>
+                    el("button", {
+                      type: "button",
+                      class: `btn btn-xs${r.fullName.toLowerCase() === draft.defaultRepo.toLowerCase() ? " btn-primary" : ""}`,
+                      text: r.fullName,
+                      onClick: () => {
+                        draft.defaultRepo = r.fullName;
+                        scheduleRender();
+                      },
+                    })
+                  )
+                )
+              : null,
           ]),
           el("div", { style: "display: grid; grid-template-columns: 1fr 1fr; gap: 12px" }, [
             el("div", { class: "field" }, [
@@ -2252,12 +2615,12 @@ function renderModal() {
                 {
                   class: "select",
                   onChange: (e) => {
-                    defaultPreset = e.target.value;
+                    draft.defaultPreset = e.target.value;
                   },
                 },
                 [
-                  el("option", { value: "buildkite-default", text: "Buildkite (/ci run, /ci retry)", selected: defaultPreset === "buildkite-default" }),
-                  el("option", { value: "github-actions", text: "GitHub Actions / 通用", selected: defaultPreset === "github-actions" }),
+                  el("option", { value: "buildkite-default", text: "Buildkite (/ci run, /ci retry)", selected: draft.defaultPreset === "buildkite-default" }),
+                  el("option", { value: "github-actions", text: "GitHub Actions / 通用", selected: draft.defaultPreset === "github-actions" }),
                 ]
               ),
             ]),
@@ -2268,11 +2631,11 @@ function renderModal() {
                 {
                   class: "select",
                   onChange: (e) => {
-                    interval = Number(e.target.value);
+                    draft.interval = Number(e.target.value);
                   },
                 },
                 [30, 60, 120, 300].map((s) =>
-                  el("option", { value: String(s), text: `${s} 秒`, selected: interval === s })
+                  el("option", { value: String(s), text: `${s} 秒`, selected: draft.interval === s })
                 )
               ),
             ]),
@@ -2282,9 +2645,9 @@ function renderModal() {
             el("textarea", {
               class: "textarea",
               rows: 4,
-              value: sourcesText,
+              value: draft.sourcesText,
               onInput: (e) => {
-                sourcesText = e.target.value;
+                draft.sourcesText = e.target.value;
               },
             }),
             el("span", {
@@ -2296,9 +2659,9 @@ function renderModal() {
             el("label", { text: "关注作者列表（逗号分隔 GitHub 用户名）" }),
             el("input", {
               class: "input mono",
-              value: followingText,
+              value: draft.followingText,
               onInput: (e) => {
-                followingText = e.target.value;
+                draft.followingText = e.target.value;
               },
             }),
           ]),
@@ -2307,9 +2670,9 @@ function renderModal() {
             el("textarea", {
               class: "textarea",
               rows: 5,
-              value: profilesJson,
+              value: draft.profilesJson,
               onInput: (e) => {
-                profilesJson = e.target.value;
+                draft.profilesJson = e.target.value;
               },
             }),
           ]),
@@ -2327,17 +2690,26 @@ function renderModal() {
             onClick: () => {
               let customProfiles = {};
               try {
-                customProfiles = profilesJson.trim() ? JSON.parse(profilesJson) : {};
+                customProfiles = draft.profilesJson.trim() ? JSON.parse(draft.profilesJson) : {};
               } catch (err) {
                 return pushToast(`CI Profile JSON 格式有误：${err.message}`, "error");
               }
-              const parsedSources = parseReviewSourcesText(sourcesText);
+              const nextRepo = (draft.defaultRepo || DEFAULT_REPO).trim();
+              if (!isValidRepoName(nextRepo)) {
+                return pushToast("默认目标仓库格式应为 owner/repo", "error");
+              }
+              const parsedSources = parseReviewSourcesText(draft.sourcesText);
+              const nextRecent = [
+                nextRepo,
+                ...(state.prefs.recentRepos || []).filter((r) => r.toLowerCase() !== nextRepo.toLowerCase()),
+              ].slice(0, 12);
               state.prefs = {
                 ...state.prefs,
-                defaultRepo: defaultRepo || DEFAULT_REPO,
-                interval,
-                defaultPreset,
-                following: followingText
+                defaultRepo: nextRepo,
+                recentRepos: nextRecent,
+                interval: draft.interval,
+                defaultPreset: draft.defaultPreset,
+                following: draft.followingText
                   .split(/[\s,]+/)
                   .map((s) => s.replace(/^@/, "").trim())
                   .filter(Boolean),
@@ -2360,6 +2732,7 @@ function renderModal() {
     const list = [
       ["j / k", "选中下一个 / 上一个 PR"],
       ["i", "打开完整 AI Review 报告"],
+      ["o", "切换默认仓库"],
       ["a", "打开「添加 PR」弹窗"],
       ["r", "立即刷新所有 PR 与 AI 索引"],
       ["u", "Update branch（3 秒可撤销）"],
@@ -2445,7 +2818,8 @@ function render() {
   const root = document.getElementById("app");
   if (!root) return;
   const active = document.activeElement;
-  const restoreId = active && active.id === "board-filter-input" ? active.id : null;
+  const preserveFocusIds = new Set(["board-filter-input", "repo-picker-input"]);
+  const restoreId = active && preserveFocusIds.has(active.id) ? active.id : null;
   const selStart = restoreId ? active.selectionStart : null;
   const selEnd = restoreId ? active.selectionEnd : null;
 
@@ -2502,9 +2876,20 @@ window.addEventListener("keydown", (e) => {
       e.preventDefault();
       openReportModal(pr, info, "report");
     }
+  } else if (e.key === "o") {
+    e.preventDefault();
+    openRepoPicker();
   } else if (e.key === "a") {
     e.preventDefault();
-    openModal({ type: "add-pr", tab: "review-requested", search: "", results: [], loading: false });
+    ensureUserReposLoaded(false);
+    openModal({
+      type: "add-pr",
+      tab: "review-requested",
+      targetRepo: state.prefs.defaultRepo,
+      search: "",
+      results: [],
+      loading: false,
+    });
   } else if (e.key === "r") {
     e.preventDefault();
     refreshAll({ force: true });

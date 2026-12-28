@@ -115,6 +115,54 @@ export function parseRefs(raw, defaultRepo = DEFAULT_REPO) {
   return refs.length ? refs : null;
 }
 
+export function isValidRepoName(raw) {
+  return /^[\w.-]+\/[\w.-]+$/.test(String(raw || "").trim());
+}
+
+/**
+ * Merge and deduplicate candidate repositories for the repo switcher / settings picker.
+ * Priority: current default -> recent / pinned -> user accessible repos -> search results.
+ */
+export function mergeRepoOptions({
+  currentRepo = "",
+  recentRepos = [],
+  pinnedRepos = [],
+  userRepos = [],
+  searchResults = [],
+} = {}) {
+  const metadata = new Map();
+  for (const item of [...(userRepos || []), ...(searchResults || [])]) {
+    if (!item?.fullName) continue;
+    const key = item.fullName.toLowerCase();
+    if (!metadata.has(key)) metadata.set(key, item);
+  }
+
+  const out = [];
+  const seen = new Set();
+  const add = (fullName, source, extra = null) => {
+    const clean = String(fullName || "").trim();
+    if (!isValidRepoName(clean)) return;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    const meta = extra || metadata.get(key) || {};
+    out.push({
+      fullName: meta.fullName || clean,
+      source,
+      isPrivate: Boolean(meta.isPrivate),
+      description: meta.description || "",
+      pushedAt: meta.pushedAt || "",
+    });
+  };
+
+  if (currentRepo) add(currentRepo, "current");
+  for (const r of recentRepos || []) add(r, "recent");
+  for (const r of pinnedRepos || []) add(r, "pinned");
+  for (const r of userRepos || []) add(r.fullName, "account", r);
+  for (const r of searchResults || []) add(r.fullName, "search", r);
+  return out;
+}
+
 /**
  * Resolve effective CI profile for a repository, merging default preset + user overrides.
  */

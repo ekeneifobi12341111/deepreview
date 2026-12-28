@@ -461,6 +461,44 @@ export function createDemoBundle() {
     { name: "infra", color: "4b5d6b" },
   ];
 
+  const repos = [
+    {
+      fullName: "example/demo-repo",
+      isPrivate: false,
+      description: "Core backend API & webhook delivery service (Buildkite CI)",
+      pushedAt: minsAgo(9),
+      defaultBranch: "main",
+    },
+    {
+      fullName: "vllm-project/vllm",
+      isPrivate: false,
+      description: "High-throughput and memory-efficient inference engine for LLMs",
+      pushedAt: minsAgo(25),
+      defaultBranch: "main",
+    },
+    {
+      fullName: "ekeneifobi12341111/deepreview",
+      isPrivate: false,
+      description: "AI-Native GitHub PR Review workflow, skill & static dashboard",
+      pushedAt: minsAgo(4),
+      defaultBranch: "main",
+    },
+    {
+      fullName: "example/web-console",
+      isPrivate: true,
+      description: "Customer administration web dashboard (GitHub Actions)",
+      pushedAt: minsAgo(180),
+      defaultBranch: "main",
+    },
+    {
+      fullName: "example/billing-service",
+      isPrivate: true,
+      description: "Multi-tenant quota metering & invoicing microservice",
+      pushedAt: minsAgo(360),
+      defaultBranch: "main",
+    },
+  ];
+
   return {
     user: { login: "maintainer-demo", name: "Demo Maintainer" },
     defaultRepo: "example/demo-repo",
@@ -471,5 +509,6 @@ export function createDemoBundle() {
     baselines,
     demoReports,
     labels,
+    repos,
   };
 }
