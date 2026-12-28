@@ -66,7 +66,7 @@ function renderPRRow(pin, groupId) {
             ? el("span", {
                 class: `review-chip tone-${verdictMeta.tone}${stale?.status === "stale" ? " stale" : ""}`,
                 title: stale?.status === "stale" ? "AI 报告基于旧提交，PR 已有新代码" : "AI 报告覆盖最新提交",
-                text: `${verdictMeta.short}${stale?.status === "stale" ? " · 旧" : ""}`,
+                text: `${verdictMeta.short}${reviewInfo.review?.reviewRound >= 2 ? ` · R${reviewInfo.review.reviewRound}` : ""}${stale?.status === "stale" ? " · 旧" : ""}`,
               })
             : null,
           pr

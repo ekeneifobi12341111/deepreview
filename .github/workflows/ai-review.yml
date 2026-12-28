@@ -30,6 +30,40 @@ on:
         required: false
         default: true
         type: boolean
+      roadmap:
+        description: "Optional Roadmap/Spec anchor (repo path, GitHub URL, or Issue ref)"
+        required: false
+        default: ""
+        type: string
+      auto_prev:
+        description: "Auto-detect previous round report for incremental Delta tracking"
+        required: false
+        default: true
+        type: boolean
+      critic_provider:
+        description: "Optional Heterogeneous Critic provider (risk-gated cross-review)"
+        required: false
+        default: "none"
+        type: choice
+        options:
+          - none
+          - anthropic
+          - openai
+          - gemini
+      critic_model:
+        description: "Optional Critic model override (leave blank for provider default)"
+        required: false
+        default: ""
+        type: string
+      critic_policy:
+        description: "Critic trigger policy: auto (tier1 or draft block), always, or never"
+        required: false
+        default: "auto"
+        type: choice
+        options:
+          - auto
+          - always
+          - never
   repository_dispatch:
     types: [deepreview-pr]
 
@@ -45,12 +79,18 @@ jobs:
       LLM_PROVIDER: ${{ github.event.inputs.provider || github.event.client_payload.provider || 'anthropic' }}
       LLM_MODEL: ${{ github.event.inputs.model || github.event.client_payload.model || '' }}
       COMPARE_BASE: ${{ github.event.inputs.compare_base || github.event.client_payload.compare_base || 'true' }}
+      ROADMAP_REF: ${{ github.event.inputs.roadmap || github.event.client_payload.roadmap || '' }}
+      AUTO_PREV: ${{ github.event.inputs.auto_prev || github.event.client_payload.auto_prev || 'true' }}
+      CRITIC_PROVIDER: ${{ github.event.inputs.critic_provider || github.event.client_payload.critic_provider || 'none' }}
+      CRITIC_MODEL: ${{ github.event.inputs.critic_model || github.event.client_payload.critic_model || '' }}
+      CRITIC_POLICY: ${{ github.event.inputs.critic_policy || github.event.client_payload.critic_policy || 'auto' }}
       TARGET_GH_TOKEN: ${{ secrets.DEEPREVIEW_GH_TOKEN || github.token }}
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
       OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
       LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
       LLM_BASE_URL: ${{ vars.LLM_BASE_URL }}
+      CRITIC_LLM_BASE_URL: ${{ vars.CRITIC_LLM_BASE_URL }}
     steps:
       - name: Checkout DeepReview repository
         uses: actions/checkout@v4
@@ -68,38 +108,60 @@ jobs:
             echo "Both target_repo and pr_number are required." >&2
             exit 1
           fi
-          echo "Reviewing ${TARGET_REPO}#${PR_NUMBER} using provider=${LLM_PROVIDER}"
+          echo "Reviewing ${TARGET_REPO}#${PR_NUMBER} using provider=${LLM_PROVIDER} critic=${CRITIC_PROVIDER} (${CRITIC_POLICY})"
 
-      - name: Fetch PR diff, discussions, and CI baseline
+      - name: Fetch PR diff, discussions, Roadmap anchor, Delta context, and CI baseline
         run: |
-          COMPARE_FLAG=""
-          if [ "$COMPARE_BASE" = "true" ]; then
-            COMPARE_FLAG="--compare-base"
-          fi
-          python3 skills/deepreview/scripts/fetch_pr_data.py "${TARGET_REPO}#${PR_NUMBER}" \
-            --token "$TARGET_GH_TOKEN" \
-            --include-ci \
-            $COMPARE_FLAG \
-            --config config/repo-profiles.json \
-            --force-rest \
+          ARGS=(
+            "${TARGET_REPO}#${PR_NUMBER}"
+            --token "$TARGET_GH_TOKEN"
+            --include-ci
+            --config config/repo-profiles.json
+            --force-rest
             --output /tmp/pr_bundle.json
+          )
+          if [ "$COMPARE_BASE" = "true" ]; then
+            ARGS+=(--compare-base)
+          fi
+          if [ "$AUTO_PREV" = "true" ]; then
+            ARGS+=(--auto-prev)
+          fi
+          if [ -n "$ROADMAP_REF" ]; then
+            ARGS+=(--roadmap "$ROADMAP_REF")
+          fi
+          python3 skills/deepreview/scripts/fetch_pr_data.py "${ARGS[@]}"
 
       - name: Generate and validate AI Review report
         run: |
-          MODEL_ARGS=""
-          if [ -n "$LLM_MODEL" ]; then
-            MODEL_ARGS="--model $LLM_MODEL"
-          fi
           OUT_PATH="reports/${TARGET_REPO}/pr-${PR_NUMBER}-review.md"
-          python3 skills/deepreview/scripts/run_ci_review.py /tmp/pr_bundle.json \
-            --provider "$LLM_PROVIDER" \
-            $MODEL_ARGS \
+          PREV_FLAG=()
+          if [ "$AUTO_PREV" = "true" ] && [ -f "$OUT_PATH" ]; then
+            cp "$OUT_PATH" /tmp/prev_report.md
+            PREV_FLAG=(--prev-report /tmp/prev_report.md)
+          fi
+          RUN_ARGS=(
+            /tmp/pr_bundle.json
+            --provider "$LLM_PROVIDER"
+            --critic-provider "$CRITIC_PROVIDER"
+            --critic-policy "$CRITIC_POLICY"
             --output "$OUT_PATH"
-          python3 skills/deepreview/scripts/validate_report.py "$OUT_PATH"
+          )
+          if [ -n "$LLM_MODEL" ]; then
+            RUN_ARGS+=(--model "$LLM_MODEL")
+          fi
+          if [ -n "$CRITIC_MODEL" ]; then
+            RUN_ARGS+=(--critic-model "$CRITIC_MODEL")
+          fi
+          python3 skills/deepreview/scripts/run_ci_review.py "${RUN_ARGS[@]}" "${PREV_FLAG[@]}"
+          python3 skills/deepreview/scripts/validate_report.py "$OUT_PATH" "${PREV_FLAG[@]}"
 
       - name: Commit and push report to DeepReview repository
         run: |
           git config user.name "deepreview-bot"
           git config user.email "deepreview-bot@users.noreply.github.com"
           OUT_PATH="reports/${TARGET_REPO}/pr-${PR_NUMBER}-review.md"
-          python3 skills/deepreview/scripts/publish_report.py "$OUT_PATH" --commit --push
+          PREV_FLAG=()
+          if [ -f /tmp/prev_report.md ]; then
+            PREV_FLAG=(--prev-report /tmp/prev_report.md)
+          fi
+          python3 skills/deepreview/scripts/publish_report.py "$OUT_PATH" "${PREV_FLAG[@]}" --commit --push

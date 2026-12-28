@@ -73,6 +73,16 @@ vLLM ROCm | shen-shanshan/vllm-dev-skills | skills/vllm-rocm-pr-review/outputs/p
   "extends": "buildkite-default",
   "main_pipeline": "backend-ci",
   "domains": ["backend-api"],
+  "roadmap_paths": ["docs/roadmap.md", "ROADMAP.md"],
+  "max_roadmap_chars": 14000,
+  "rlcr": {
+    "verify_commands": ["pytest"],
+    "reviewer_provider": "openai",
+    "critic_provider": "openai",
+    "critic_policy": "auto",
+    "max_rounds": 3,
+    "needs_work_policy": "pragmatic"
+  },
   "backbone_files": {
     "tier1": ["internal/billing/**", "migrations/**"],
     "tier2": ["internal/api/**"],
@@ -102,7 +112,16 @@ vLLM ROCm | shen-shanshan/vllm-dev-skills | skills/vllm-rocm-pr-review/outputs/p
 
 ---
 
-## 5. 数据安全与备份
+## 5. Roadmap 锚点、Delta 增量多轮与异构 RLCR 闭环
+
+- **Roadmap / Spec 锚点**：在 PR 描述中写 `Roadmap: docs/spec.md`（或 `Spec: #42`），或通过 `--roadmap` 显式指定。AI 会在不挤占 Diff 预算的前提下对照路线图核验阶段目标，并区分硬约束违背（🔴）、评测遗漏（⚠️）与路线图文档滞后（📝 回写建议）。
+- **Delta 增量多轮追踪**：当看板出现 `PR has new commits since this review` 提示时，点击 **「复制增量重跑命令」**（自动附带 `--prev-report`）。工具链会拉取两轮增量 Diff（遇 force-push/rebase 自动降级为 `rebased_fallback`），校验上轮未关闭 Finding ID（`R1-F1` 等）是否全部追踪，并在看板显示 `Round N` 徽章与 `已修 · 待修 · 新增` 计分条。
+- **云端异构 Critic**：在 Actions 或 `/deepreview --critic-provider openai` 开启双模型复核，默认按风险门控仅对命中 `tier1` 或初稿 `block` 的 PR 唤醒异构 Critic 剪枝误报。
+- **本地异构 RLCR Loop**：在独立开发分支上运行 `run_rlcr_loop.py`，内置单测前置门禁（失败绝不调 Reviewer API）、防震荡回滚检测、连续停滞熔断与反作弊审计，收敛前自动产出修复工单或升级交由人工裁决。
+
+---
+
+## 6. 数据安全与备份
 
 - **Token 隔离**：看板为纯静态页面，Token 仅存入浏览器的 `sessionStorage`（默认）或 `localStorage`（勾选记住登录时），只发往 `https://api.github.com`。
 - **备份与迁移**：看板分组、钉入的 PR 列表、关注作者与自定义来源保存在浏览器 `localStorage` 中（按 GitHub 用户名隔离）。更换浏览器或设备前，可在 **设置** 中点击 **导出看板备份 (.json)** 并在新设备导入。

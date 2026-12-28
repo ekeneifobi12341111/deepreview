@@ -1,6 +1,6 @@
 /* DeepReview Dashboard — Full AI Review Report & English Comments Modal */
 
-import { renderLocalMarkdown, REVIEW_VERDICTS, sanitizeMarkdownHtml } from "../../core.js";
+import { renderLocalMarkdown, REVIEW_VERDICTS, ROADMAP_STATUSES, sanitizeMarkdownHtml } from "../../core.js";
 import { triggerCommentAction } from "../actions.js";
 import { el } from "../dom.js";
 import { copyText } from "../feedback.js";
@@ -133,11 +133,31 @@ export function renderReportModal(m) {
     }
   }
 
+  const roadmapMeta =
+    review.roadmap?.status && review.roadmap.status !== "n/a" ? ROADMAP_STATUSES[review.roadmap.status] : null;
+
   return el("div", { class: "modal-panel modal-wide" }, [
     el("div", { class: "modal-head" }, [
       el("div", { class: "chip-list" }, [
         el("h2", { text: `${m.pr.repo}#${m.pr.number} · AI Review 报告` }),
         el("span", { class: `verdict-pill tone-${verdictMeta.tone}`, text: verdictMeta.text }),
+        review.reviewRound >= 2
+          ? el("span", { class: "meta-pill round-pill", text: `Round ${review.reviewRound}` })
+          : null,
+        roadmapMeta
+          ? el("span", {
+              class: `meta-pill tone-${roadmapMeta.tone}`,
+              title: `锚点: ${review.roadmap.ref || "-"}`,
+              text: roadmapMeta.text,
+            })
+          : null,
+        review.isDualModel
+          ? el("span", {
+              class: "meta-pill dual-model-pill",
+              title: `双模型交叉复核: ${review.reviewerModels.join(" + ")}`,
+              text: "双模型复核",
+            })
+          : null,
       ]),
       el("button", { class: "btn btn-sm", text: "关闭 (Esc)", onClick: closeModal }),
     ]),
