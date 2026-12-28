@@ -17,6 +17,7 @@ import {
   renderLocalMarkdown,
   resolveProfile,
   resolveSourceForRepo,
+  selectCiChecks,
   splitFailures,
   summarizeCi,
 } from "../dashboard/core.js";
@@ -197,4 +198,78 @@ test("modular dashboard styles.css @import targets exist and demo bundle loads r
   assert.equal(bundle.demoReports.size, 4);
   assert.equal(bundle.demoReports.get("example/demo-repo#101").parsed.verdict, "needs-work");
 });
+
+test("summarizeCi auto-falls back to non-Buildkite checks (e.g. GitHub Actions) when no Buildkite checks exist", () => {
+  const bk = PROFILE_PRESETS["buildkite-default"];
+  const ghPassed = normalizeChecks([
+    {
+      __typename: "CheckRun",
+      name: "validate",
+      status: "COMPLETED",
+      conclusion: "SUCCESS",
+      detailsUrl: "https://github.com/ekeneifobi12341111/deepreview/actions/runs/1",
+      startedAt: "2026-12-28T11:51:09Z",
+      checkSuite: { app: { slug: "github-actions" } },
+    },
+  ]);
+
+  const ci = summarizeCi(ghPassed, bk);
+  assert.equal(ci.fallback, true);
+  assert.equal(ci.state, "passed");
+  assert.equal(ci.pass, 1);
+  assert.equal(ci.passedChecks.length, 1);
+  assert.equal(ci.passedChecks[0].label, "validate");
+  assert.equal(selectCiChecks(ghPassed, bk).length, 1);
+
+  const pr = {
+    key: "ekeneifobi12341111/deepreview#1",
+    repo: "ekeneifobi12341111/deepreview",
+    number: 1,
+    state: "OPEN",
+    isDraft: false,
+    mergeable: "MERGEABLE",
+    base: "main",
+    behind: 0,
+    reviewDecision: null,
+    ci,
+  };
+  const cls = classifyPR(pr, { own: [], shared: [] }, bk);
+  assert.equal(cls.code, "needs-review");
+  assert.equal(cls.label, "CI passed · needs review");
+
+  // Flaky fallback failure should recommend GitHub Actions rerun instead of /ci retry
+  const ghFailed = normalizeChecks([
+    {
+      __typename: "CheckRun",
+      name: "validate",
+      status: "COMPLETED",
+      conclusion: "FAILURE",
+      detailsUrl: "https://github.com/ekeneifobi12341111/deepreview/actions/runs/2",
+      startedAt: "2026-12-28T11:52:09Z",
+    },
+  ]);
+  const failedCi = summarizeCi(ghFailed, bk);
+  assert.equal(failedCi.fallback, true);
+  const failedPr = { ...pr, ci: failedCi };
+  const baselines = new Map([["ekeneifobi12341111/deepreview@main", { total: 10, counts: new Map([["validate", 2]]) }]]);
+  const split = splitFailures(failedPr, [failedPr], baselines);
+  assert.equal(classifyPR(failedPr, split, bk).action.id, "actions-rerun");
+
+  // Explicit strictCiPrefix disables fallback
+  const strictCi = summarizeCi(ghPassed, { ...bk, strictCiPrefix: true });
+  assert.equal(strictCi.fallback, false);
+  assert.equal(strictCi.state, "none");
+  assert.equal(strictCi.other.pass, 1);
+
+  // Mixed Buildkite + GitHub Actions keeps Buildkite as gating CI without fallback
+  const mixed = normalizeChecks([
+    { __typename: "StatusContext", context: "buildkite/ci/pr/unit", state: "SUCCESS", createdAt: "2026-12-28T11:50:00Z" },
+    { __typename: "CheckRun", name: "validate", status: "COMPLETED", conclusion: "SUCCESS", startedAt: "2026-12-28T11:51:00Z" },
+  ]);
+  const mixedCi = summarizeCi(mixed, bk);
+  assert.equal(mixedCi.fallback, false);
+  assert.equal(mixedCi.pass, 1);
+  assert.equal(mixedCi.other.pass, 1);
+});
+
 

@@ -12,7 +12,7 @@ import urllib.parse
 import urllib.request
 from typing import Any
 
-from .ci import deduplicate_checks, is_ci_check, normalize_check
+from .ci import deduplicate_checks, normalize_check, select_ci_checks
 
 API_ROOT = "https://api.github.com"
 API_VERSION = "2022-11-28"
@@ -158,7 +158,7 @@ def fetch_base_baseline(
         if not sha:
             continue
         scanned.append(sha[:8])
-        checks = [c for c in fetch_commit_checks(client, repo, sha) if is_ci_check(c, profile)]
+        checks = select_ci_checks(fetch_commit_checks(client, repo, sha), profile)
         jobs = [c for c in checks if not c["is_build"]]
         if not jobs:
             continue

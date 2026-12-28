@@ -3,7 +3,19 @@
 import { classifyPR, isValidRepoName, pinKey, prSignature, splitFailures } from "../core.js";
 import { pushToast } from "./feedback.js";
 import { closeModal, getProfile, openModal, saveUserState, scheduleRender, state } from "./state.js";
-import { ensureUserReposLoaded, findReviewForPR, refreshPin, refreshReviewIndexes } from "./sync.js";
+import { ensureUserReposLoaded, findReviewForPR, recomputeAllPRsCi, refreshPin, refreshReviewIndexes } from "./sync.js";
+
+export function setRepoPreset(repo, preset) {
+  if (!repo || !preset) return;
+  const existing = state.prefs.customProfiles?.[repo];
+  state.prefs.customProfiles = {
+    ...(state.prefs.customProfiles || {}),
+    [repo]: { ...(existing && typeof existing === "object" ? existing : {}), preset },
+  };
+  saveUserState();
+  recomputeAllPRsCi();
+  pushToast(`已将 ${repo} 的 CI 预设固定为 ${preset}`, "info", null, 3000);
+}
 
 export function setDefaultRepo(repo, { silent = false } = {}) {
   const clean = String(repo || "").trim();

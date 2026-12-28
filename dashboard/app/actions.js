@@ -95,7 +95,40 @@ export function triggerActionsRerun(pr) {
       return;
     }
     const count = await api.rerunFailedActionsWorkflows(pr.repo, pr.headOid);
-    pushToast(count ? `已重试 ${count} 个失败的 Actions Workflow` : "未找到可重试的失败 Actions Workflow", "info");
+    pushToast(
+      count
+        ? `已重试 ${count} 个失败的 Actions Workflow`
+        : "未找到可重试的失败 Actions Workflow（若尚未触发过运行，需新提交或 Update branch 触发）",
+      count ? "info" : "warn"
+    );
+    const pin = state.board.pins.find((p) => p.key === pr.key);
+    if (pin) setTimeout(() => refreshPin(pin, { force: true }), 2000);
+  });
+}
+
+export function triggerActionsRerunAll(pr) {
+  if (!pr || pr.state !== "OPEN") return;
+  scheduleDeferredAction(`${shortRef(pr.repo, pr.number, state.prefs.defaultRepo)} · Re-run Actions`, async () => {
+    if (state.mode === "demo") {
+      pr.ci = {
+        ...pr.ci,
+        state: "running",
+        failed: [],
+        fail: 0,
+        running: [{ label: "github-actions/validate", state: "pending" }],
+        pending: 1,
+      };
+      pushToast("演示模式已重新运行 GitHub Actions Workflows", "info");
+      scheduleRender();
+      return;
+    }
+    const count = await api.rerunActionsWorkflows(pr.repo, pr.headOid);
+    pushToast(
+      count
+        ? `已触发重新运行 ${count} 个 Actions Workflow`
+        : "未找到该提交对应的 Actions 运行记录（GitHub Actions 需新提交或 Update branch 触发）",
+      count ? "info" : "warn"
+    );
     const pin = state.board.pins.find((p) => p.key === pr.key);
     if (pin) setTimeout(() => refreshPin(pin, { force: true }), 2000);
   });
@@ -115,6 +148,8 @@ export function dispatchPrimaryAction(pr, actionId) {
     triggerUpdateBranch(pr, false);
   } else if (actionId === "actions-rerun") {
     triggerActionsRerun(pr);
+  } else if (actionId === "actions-rerun-all") {
+    triggerActionsRerunAll(pr);
   } else if (actionId === "merge") {
     openModal({ type: "merge", pr });
   }

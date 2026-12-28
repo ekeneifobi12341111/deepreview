@@ -21,6 +21,7 @@ export {
   isCiCheck,
   normalizeChecks,
   prSignature,
+  selectCiChecks,
   splitFailures,
   summarizeCi,
 } from "./core/ci.js";

@@ -1,7 +1,13 @@
 /* DeepReview Dashboard — Right Detail Pane */
 
 import { ago, classifyPR, splitFailures } from "../../core.js";
-import { dispatchPrimaryAction, triggerActionsRerun, triggerCommentAction, triggerUpdateBranch } from "../actions.js";
+import {
+  dispatchPrimaryAction,
+  triggerActionsRerun,
+  triggerActionsRerunAll,
+  triggerCommentAction,
+  triggerUpdateBranch,
+} from "../actions.js";
 import { openAddPrModal, toggleFollow, unpinPR } from "../board.js";
 import { el } from "../dom.js";
 import { pushToast } from "../feedback.js";
@@ -32,6 +38,7 @@ export function renderDetailPane() {
   const cls = classifyPR(pr, split, profile);
   const reviewInfo = findReviewForPR(pr);
   const followed = state.prefs.following.includes(pr.author);
+  const usesActions = !profile.ciCommands || Boolean(pr.ci?.fallback);
 
   return el("main", { class: "detail-pane" }, [
     // Header
@@ -99,7 +106,7 @@ export function renderDetailPane() {
                 onClick: () => triggerUpdateBranch(pr, false),
               })
             : null,
-          profile.ciCommands?.run
+          !usesActions && profile.ciCommands?.run
             ? el("button", {
                 class: "btn btn-sm",
                 text: profile.ciCommands.run,
@@ -107,7 +114,7 @@ export function renderDetailPane() {
                 onClick: () => triggerCommentAction(pr, profile.ciCommands.run, profile.ciCommands.run),
               })
             : null,
-          profile.ciCommands?.retry
+          !usesActions && profile.ciCommands?.retry
             ? el("button", {
                 class: "btn btn-sm",
                 text: profile.ciCommands.retry,
@@ -115,18 +122,27 @@ export function renderDetailPane() {
                 onClick: () => triggerCommentAction(pr, profile.ciCommands.retry, profile.ciCommands.retry),
               })
             : null,
-          profile.ciCommands?.cancel && pr.ci.state === "running"
+          !usesActions && profile.ciCommands?.cancel && pr.ci.state === "running"
             ? el("button", {
                 class: "btn btn-sm",
                 text: profile.ciCommands.cancel,
                 onClick: () => triggerCommentAction(pr, profile.ciCommands.cancel, profile.ciCommands.cancel),
               })
             : null,
-          !profile.ciCommands && pr.ci.state === "failed"
+          usesActions && pr.ci.state === "failed"
             ? el("button", {
                 class: "btn btn-sm",
                 text: "Retry failed Actions",
+                title: "重试失败的 GitHub Actions Jobs（3 秒内可撤销）",
                 onClick: () => triggerActionsRerun(pr),
+              })
+            : null,
+          usesActions && (pr.ci.state === "passed" || pr.ci.state === "failed")
+            ? el("button", {
+                class: "btn btn-sm",
+                text: "Re-run Actions",
+                title: "重新运行当前提交的 GitHub Actions Workflows（3 秒内可撤销）",
+                onClick: () => triggerActionsRerunAll(pr),
               })
             : null,
           el("button", {

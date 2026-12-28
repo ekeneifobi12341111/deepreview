@@ -29,6 +29,7 @@ from pr_data.ci import (  # noqa: E402
     is_aux_check,
     is_ci_check,
     normalize_check,
+    select_ci_checks,
     summarize_ci,
 )
 from pr_data.config import (  # noqa: E402
@@ -267,6 +268,7 @@ __all__ = [
     "normalize_check",
     "parse_pr_target",
     "resolve_repo_profile",
+    "select_ci_checks",
     "smart_truncate_diff",
     "summarize_ci",
 ]

@@ -11,7 +11,7 @@ import { openRepoPicker } from "../board.js";
 import { el } from "../dom.js";
 import { pushToast } from "../feedback.js";
 import { closeModal, getMergedRepoOptions, openModal, saveUserState, scheduleRender, state } from "../state.js";
-import { ensureUserReposLoaded, refreshAll, refreshReviewIndexes } from "../sync.js";
+import { ensureUserReposLoaded, recomputeAllPRsCi, refreshAll, refreshReviewIndexes } from "../sync.js";
 
 export function renderSettingsModal(m) {
   ensureUserReposLoaded(false);
@@ -229,8 +229,9 @@ export function renderSettingsModal(m) {
           };
           saveUserState();
           closeModal();
+          recomputeAllPRsCi();
           refreshReviewIndexes(true);
-          pushToast("设置已保存", "info");
+          pushToast("设置已保存，CI 状态已按新预设更新", "info");
         },
       }),
     ]),

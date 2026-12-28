@@ -108,6 +108,27 @@ class TestFetchPrData(unittest.TestCase):
         self.assertIn("repositories", cfg)
         self.assertIn("example/demo-repo", cfg["repositories"])
         self.assertIn("vllm-project/vllm", cfg["repositories"])
+        self.assertEqual(fetcher.resolve_repo_profile(cfg, "ekeneifobi12341111/deepreview")["ci_system"], "github-actions")
+
+    def test_github_actions_fallback_under_buildkite_preset(self):
+        bk_profile = {"ci_prefix": "buildkite/", "main_pipeline": "ci"}
+        gh_checks = [
+            fetcher.normalize_check(
+                {"name": "validate", "status": "completed", "conclusion": "success", "html_url": "https://gh/1"},
+                "check_run",
+            )
+        ]
+        summary = fetcher.summarize_ci(gh_checks, bk_profile)
+        self.assertTrue(summary["fallback"])
+        self.assertEqual(summary["state"], "passed")
+        self.assertEqual(summary["status"], "passed")
+        self.assertEqual(summary["passed"], 1)
+        self.assertEqual(len(fetcher.select_ci_checks(gh_checks, bk_profile)), 1)
+
+        strict_summary = fetcher.summarize_ci(gh_checks, {**bk_profile, "strict_ci_prefix": True})
+        self.assertFalse(strict_summary["fallback"])
+        self.assertEqual(strict_summary["state"], "not-started")
+        self.assertEqual(strict_summary["other"]["passed"], 1)
 
 
 

@@ -38,6 +38,7 @@ export function normalizeChecks(nodes) {
         url: safeUrl(node.detailsUrl),
         at: node.startedAt || "",
         kind: "check_run",
+        appSlug: node.checkSuite?.app?.slug || null,
       };
     } else {
       continue;
@@ -76,17 +77,34 @@ export function isAuxCheck(check, profile) {
   return Boolean(profile?.ciPrefix) && check.name.startsWith(profile.ciPrefix) && !isCiCheck(check, profile);
 }
 
+/**
+ * Select gating CI checks for a commit. When a prefix preset (e.g. Buildkite) matches
+ * zero checks on the commit but other checks exist (e.g. GitHub Actions), fall back to
+ * those checks unless `profile.strictCiPrefix` is explicitly enabled.
+ */
+export function selectCiChecks(checks, profile) {
+  const list = checks || [];
+  if (!profile?.ciPrefix) return list;
+  const hasPrefix = list.some((chk) => chk.name.startsWith(profile.ciPrefix));
+  if (hasPrefix || profile.strictCiPrefix) {
+    return list.filter((chk) => isCiCheck(chk, profile));
+  }
+  return list;
+}
+
 export function summarizeCi(checks, profile) {
   const ci = {
     state: "none",
+    fallback: false,
     pass: 0,
     fail: 0,
     pending: 0,
     builds: [],
+    passedChecks: [],
     failed: [],
     running: [],
     aux: [],
-    other: { pass: 0, failed: [], running: [] },
+    other: { pass: 0, passedChecks: [], failed: [], running: [] },
   };
 
   for (const check of checks || []) {
@@ -95,9 +113,14 @@ export function summarizeCi(checks, profile) {
       continue;
     }
     if (!isCiCheck(check, profile)) {
-      if (check.state === "pass") ci.other.pass += 1;
-      else if (check.state === "fail") ci.other.failed.push(check);
-      else if (check.state === "pending") ci.other.running.push(check);
+      if (check.state === "pass") {
+        ci.other.pass += 1;
+        ci.other.passedChecks.push(check);
+      } else if (check.state === "fail") {
+        ci.other.failed.push(check);
+      } else if (check.state === "pending") {
+        ci.other.running.push(check);
+      }
       continue;
     }
 
@@ -111,7 +134,21 @@ export function summarizeCi(checks, profile) {
       ci.running.push(check);
     } else if (check.state === "pass") {
       ci.pass += 1;
+      ci.passedChecks.push(check);
     }
+  }
+
+  const hasPrefixChecks = ci.builds.length + ci.pass + ci.fail + ci.pending + ci.aux.length > 0;
+  const hasOtherChecks = ci.other.pass + ci.other.failed.length + ci.other.running.length > 0;
+  if (profile?.ciPrefix && !hasPrefixChecks && hasOtherChecks && !profile.strictCiPrefix) {
+    ci.fallback = true;
+    ci.pass = ci.other.pass;
+    ci.passedChecks = ci.other.passedChecks;
+    ci.failed = ci.other.failed;
+    ci.fail = ci.failed.length;
+    ci.running = ci.other.running;
+    ci.pending = ci.running.length;
+    ci.other = { pass: 0, passedChecks: [], failed: [], running: [] };
   }
 
   const any = ci.builds.length + ci.pass + ci.fail + ci.pending > 0;
@@ -120,6 +157,7 @@ export function summarizeCi(checks, profile) {
   else if (ci.fail || ci.builds.some((b) => b.state === "fail")) ci.state = "failed";
   else ci.state = "passed";
 
+  ci.passedChecks.sort((a, b) => a.label.localeCompare(b.label));
   ci.failed.sort((a, b) => a.label.localeCompare(b.label));
   ci.running.sort((a, b) => a.label.localeCompare(b.label));
   return ci;
@@ -239,12 +277,13 @@ export function classifyPR(pr, split, profile) {
       };
     }
     const count = sharedCount || ci.failed.length || 1;
+    const useBuildkiteCmds = hasCommands && !ci.fallback;
     return {
       code: "ci-failed-flaky",
       label: `${count} ${count === 1 ? "failure" : "failures"}, likely unrelated`,
       tone: "warn",
       detail: `所有失败 Job 均在 ${pr.base} 分支或其他 PR 中出现过，疑似 Flaky，可直接重试。`,
-      action: hasCommands
+      action: useBuildkiteCmds
         ? { id: "ci-retry", label: "Retry failed jobs", style: "btn-warn" }
         : { id: "actions-rerun", label: "Retry failed jobs", style: "btn-warn" },
     };

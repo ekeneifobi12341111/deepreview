@@ -69,6 +69,10 @@
           "Dockerfile*"
         ]
       }
+    },
+    "ekeneifobi12341111/deepreview": {
+      "extends": "github-actions",
+      "domains": ["frontend-web", "backend-api"]
     }
   },
   "default_backbone_files": {

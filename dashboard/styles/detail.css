@@ -257,6 +257,34 @@
   color: var(--warn);
 }
 
+.ci-fallback-note {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 9px 12px;
+  margin-bottom: 12px;
+  border-radius: var(--radius-sm);
+  background: var(--running-soft);
+  border: 1px solid var(--running);
+  color: var(--text);
+  font-size: 12px;
+}
+
+.job-passed-details {
+  margin-top: 8px;
+}
+
+.job-passed-details summary {
+  cursor: pointer;
+  user-select: none;
+}
+
+.job-passed-details[open] summary {
+  margin-bottom: 6px;
+}
+
 /* ── Labels, Reviews & Comments ── */
 .chip-list {
   display: flex;

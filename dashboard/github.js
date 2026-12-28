@@ -1,6 +1,6 @@
 /* DeepReview Dashboard — GitHub GraphQL & REST API Client */
 
-import { isCiCheck, normalizeChecks, safeUrl, summarizeCi } from "./core.js";
+import { normalizeChecks, safeUrl, selectCiChecks, summarizeCi } from "./core.js";
 
 const API_ROOT = "https://api.github.com";
 const API_VERSION = "2022-11-28";
@@ -253,9 +253,7 @@ export class GitHubApi {
       const cacheKey = `${repo}@${commit.oid}`;
       const cached = commitFailuresCache.get(cacheKey);
       if (cached) return cached;
-      const checks = normalizeChecks(await this.fetchContexts(owner, name, commit.oid)).filter((chk) =>
-        isCiCheck(chk, profile)
-      );
+      const checks = selectCiChecks(normalizeChecks(await this.fetchContexts(owner, name, commit.oid)), profile);
       const jobs = checks.filter((chk) => !chk.isBuild);
       const result = {
         finished: jobs.length > 0 && !checks.some((chk) => chk.state === "pending"),
@@ -373,10 +371,21 @@ export class GitHubApi {
 
   async rerunFailedActionsWorkflows(repo, headSha) {
     const runs = await this.rest("GET", `/repos/${repo}/actions/runs?head_sha=${headSha}&per_page=20`);
-    const failedRuns = (runs?.workflow_runs || []).filter((r) => r.conclusion === "failure");
+    const failedRuns = (runs?.workflow_runs || []).filter(
+      (r) => r.status === "completed" && !["success", "neutral", "skipped", null].includes(r.conclusion)
+    );
     for (const run of failedRuns) {
       await this.rest("POST", `/repos/${repo}/actions/runs/${run.id}/rerun-failed-jobs`);
     }
     return failedRuns.length;
+  }
+
+  async rerunActionsWorkflows(repo, headSha) {
+    const runs = await this.rest("GET", `/repos/${repo}/actions/runs?head_sha=${headSha}&per_page=20`);
+    const completedRuns = (runs?.workflow_runs || []).filter((r) => r.status === "completed");
+    for (const run of completedRuns) {
+      await this.rest("POST", `/repos/${repo}/actions/runs/${run.id}/rerun`);
+    }
+    return completedRuns.length;
   }
 }

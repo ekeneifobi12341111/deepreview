@@ -1,6 +1,6 @@
 /* DeepReview Dashboard — GitHub Data Sync, Polling & AI Review Loading */
 
-import { parseReview, prSignature, resolveSourceForRepo, safeUrl } from "../core.js";
+import { parseReview, prSignature, resolveSourceForRepo, safeUrl, summarizeCi } from "../core.js";
 import { GitHubApi } from "../github.js";
 import { BASELINE_TTL_MS, RATE_FLOOR, REPOS_TTL_MS, REVIEW_INDEX_TTL_MS } from "./dom.js";
 import { pushToast } from "./feedback.js";
@@ -163,6 +163,26 @@ export async function refreshAll({ force = false } = {}) {
     }
   });
   await Promise.all(workers);
+  scheduleRender();
+}
+
+export function recomputeAllPRsCi() {
+  for (const pr of state.data.values()) {
+    if (Array.isArray(pr.checks)) {
+      pr.ci = summarizeCi(pr.checks, getProfile(pr.repo));
+    }
+  }
+  state.baselines.clear();
+  if (state.mode === "live") {
+    const seenBases = new Set();
+    for (const pr of state.data.values()) {
+      if (pr.state !== "OPEN") continue;
+      const baseKey = `${pr.repo}@${pr.base}`;
+      if (seenBases.has(baseKey)) continue;
+      seenBases.add(baseKey);
+      maybeRefreshBaseline(pr.repo, pr.base, true);
+    }
+  }
   scheduleRender();
 }
 

@@ -99,6 +99,16 @@ def is_aux_check(check: dict[str, Any], profile: dict[str, Any]) -> bool:
     return bool(prefix) and check["name"].startswith(prefix) and not is_ci_check(check, profile)
 
 
+def select_ci_checks(checks: list[dict[str, Any]], profile: dict[str, Any]) -> list[dict[str, Any]]:
+    prefix = profile.get("ci_prefix")
+    if not prefix:
+        return list(checks)
+    has_prefix = any(chk["name"].startswith(prefix) for chk in checks)
+    if has_prefix or profile.get("strict_ci_prefix"):
+        return [chk for chk in checks if is_ci_check(chk, profile)]
+    return list(checks)
+
+
 def summarize_ci(
     checks: list[dict[str, Any]],
     profile: dict[str, Any],
@@ -135,6 +145,18 @@ def summarize_ci(
             running.append(chk)
         elif chk["state"] == "pass":
             passed_count += 1
+
+    fallback = False
+    has_prefix_checks = bool(builds or passed_count or failed or running or aux)
+    has_other_checks = bool(other_passed or other_failed or other_running)
+    if profile.get("ci_prefix") and not has_prefix_checks and has_other_checks and not profile.get("strict_ci_prefix"):
+        fallback = True
+        passed_count = other_passed
+        failed = other_failed
+        running = other_running
+        other_passed = 0
+        other_failed = []
+        other_running = []
 
     any_ci = bool(builds or passed_count or failed or running)
     if not any_ci:
@@ -179,6 +201,7 @@ def summarize_ci(
     return {
         "state": ci_state,
         "status": overall_status,
+        "fallback": fallback,
         "passed": passed_count,
         "failed_count": len(failed),
         "running_count": len(running),
